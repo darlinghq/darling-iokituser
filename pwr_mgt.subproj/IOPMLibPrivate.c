@@ -236,7 +236,7 @@ IOPMNotificationHandle IOPMScheduleUserActiveChangedNotification(dispatch_queue_
     // call IOPMScheduleUserActivityLevelNotificationWithTimeout
     // Register with max timeout so that we only get call backs when
     // display state changes instead of HID idle changes
-    _useractive = IOPMScheduleUserActivityLevelNotificationWithTimeout(queue, UINT_MAX,
+    _useractive = (_UserActiveNotification *)IOPMScheduleUserActivityLevelNotificationWithTimeout(queue, UINT_MAX,
                                                                                 ^(uint64_t levels, uint64_t most) {
                                                                                     bool is_active = decodeIOPMUserIsActive(levels, most);
                                                                                     if (is_active != gIOPMUserIsActive) {
@@ -244,7 +244,7 @@ IOPMNotificationHandle IOPMScheduleUserActiveChangedNotification(dispatch_queue_
                                                                                         block(is_active);
                                                                                     }
                                                                                 });
-    return _useractive;
+    return (IOPMNotificationHandle)_useractive;
 }
 
 
@@ -358,7 +358,7 @@ void processUserActivityMsg(_UserActiveNotification *_useractive, xpc_object_t m
                 os_log_error(OS_LOG_DEFAULT, "Received termination imminent error for connection 0x%lx", (uintptr_t)_useractive);
             } else if (msg == XPC_ERROR_CONNECTION_INVALID) {
                 os_log_error(OS_LOG_DEFAULT, "Received connection invalid error for connection 0x%lx. UnregisterNotification", (uintptr_t)_useractive);
-                unregisterNotification(_useractive);
+                unregisterNotification((IOPMNotificationHandle)_useractive);
             }
         }
     }
@@ -378,13 +378,13 @@ IOPMNotificationHandle IOPMScheduleUserActivityLevelNotificationWithTimeout(
     __block bool msgSent = false;
 
     if (!_useractive) {
-        return NULL;
+        return 0;
     }
 
     connection = xpc_connection_create_mach_service(POWERD_XPC_ID, dispatch_get_main_queue(), 0);
     if (!connection) {
         free(_useractive);
-        return NULL;
+        return 0;
     }
     xpc_connection_set_target_queue(connection, getPMQueue());
     xpc_connection_set_event_handler(connection,
@@ -409,11 +409,11 @@ IOPMNotificationHandle IOPMScheduleUserActivityLevelNotificationWithTimeout(
     });
 
     if (msgSent == false) {
-        IOPMUnregisterNotification(_useractive);
-        return NULL;
+        IOPMUnregisterNotification((IOPMNotificationHandle)_useractive);
+        return 0;
     }
 
-    return _useractive;
+    return (IOPMNotificationHandle)_useractive;
 #endif // TARGET_OS_SIMULATOR
 }
 
@@ -446,7 +446,7 @@ IOPMNotificationHandle IOPMScheduleUserActivityLevelNotification(dispatch_queue_
     _useractive = calloc(1, sizeof(_UserActiveNotification));
 
     if (!_useractive) {
-        return NULL;
+        return 0;
     }
 
     notify_handler_t calloutBlock = ^(int token)
@@ -475,7 +475,7 @@ IOPMNotificationHandle IOPMScheduleUserActivityLevelNotification(dispatch_queue_
         _useractive = NULL;
     }
 
-    return _useractive;
+    return (IOPMNotificationHandle)_useractive;
 }
 
 
@@ -570,7 +570,7 @@ IOPMNotificationHandle IOPMRegisterForRemoteSystemPower(
     kern_return_t           kr = KERN_INVALID_VALUE;
 
     if (!queue) {
-        return NULL;
+        return 0;
     }
     handle = calloc(1, sizeof(_powerNotification));
 
@@ -608,7 +608,7 @@ IOPMNotificationHandle IOPMRegisterForRemoteSystemPower(
         goto failure_exit;
     }
 
-    return handle;
+    return (IOPMNotificationHandle)handle;
 
 failure_exit:
     if (object) {
@@ -617,7 +617,7 @@ failure_exit:
     if (handle) {
         IODeregisterForRemoteSystemPower((IOPMNotificationHandle)handle);
     }
-    return NULL;
+    return 0;
 
 }
 

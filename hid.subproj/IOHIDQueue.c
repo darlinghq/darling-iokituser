@@ -82,7 +82,7 @@ static const IOHIDObjectClass __IOHIDQueueClass = {
         NULL,                       // copyDebugDesc
         NULL,                       // reclaim
         _IOHIDObjectExtRetainCount, // refcount
-        NULL                        // requiredAlignment
+        0                           // requiredAlignment
     },
     _IOHIDObjectIntRetainCount,
     __IOHIDQueueIntRelease

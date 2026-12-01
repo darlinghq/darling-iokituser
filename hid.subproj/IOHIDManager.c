@@ -148,7 +148,7 @@ static const IOHIDObjectClass __IOHIDManagerClass = {
         NULL,                       // copyDebugDesc
         NULL,                       // reclaim
         _IOHIDObjectExtRetainCount, // refcount
-        NULL                        // requiredAlignment
+        0                           // requiredAlignment
     },
     _IOHIDObjectIntRetainCount,
     __IOHIDManagerIntRelease

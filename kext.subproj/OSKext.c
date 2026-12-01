@@ -10568,7 +10568,7 @@ static Boolean __OSKextPerformSplitLink(
         }
     }
     
-    linkAddressContext.kernelLoadAddress = NULL;
+    linkAddressContext.kernelLoadAddress = 0;
     linkAddressContext.kext = aKext;
 
     kxldResult = kxld_link_split_file(kxldContext,

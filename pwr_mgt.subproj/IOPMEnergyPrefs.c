@@ -195,7 +195,7 @@ IOPMNotificationHandle IOPMRegisterPrefsChangeNotification(dispatch_queue_t queu
         }
     }
 
-    return _prefschange;
+    return (IOPMNotificationHandle)_prefschange;
 }
 
 void IOPMUnregisterPrefsChangeNotification(IOPMNotificationHandle handle)

@@ -405,7 +405,7 @@ void _IOHIDValueCopyToElementValuePtr(IOHIDValueRef value, IOHIDElementValue * p
 void _IOHIDValueCopyToElementValueHeader(IOHIDValueRef value, IOHIDElementValueHeader * pElementHeader)
 {
     IOHIDElementRef element = IOHIDValueGetElement(value);
-    pElementHeader->cookie = IOHIDElementGetCookie(element);
+    pElementHeader->cookie = (uint32_t)(uintptr_t)IOHIDElementGetCookie(element);
     pElementHeader->length = IOHIDValueGetLength(value);
     
     __IOHIDValueConvertByteToWord(IOHIDValueGetBytePtr(value), pElementHeader->value, value->length,
