@@ -293,14 +293,14 @@ void offloadAssertions(bool clearOldOnes)
     for (idx=0; idx < kMaxAsyncAssertions; idx++) {
 
         IOPMAssertionID id = ASYNC_ID_FROM_IDX(idx);
-        if (!CFDictionaryGetValueIfPresent(gAssertionsDict, (uintptr_t)idx, (const void **)&value)) {
+        if (!CFDictionaryGetValueIfPresent(gAssertionsDict, (const void *)(uintptr_t)idx, (const void **)&value)) {
             continue;
         }
 
         if (isA_CFNumber(value)) {
             // This is the remoteID for previously offloaded assertion
             if (clearOldOnes) {
-                CFDictionaryRemoveValue(gAssertionsDict, (uintptr_t)idx);
+                CFDictionaryRemoveValue(gAssertionsDict, (const void *)(uintptr_t)idx);
             }
             continue;
         }
@@ -320,7 +320,7 @@ void offloadAssertions(bool clearOldOnes)
                 ERROR_LOG("powerd returned err 0x%x to create assertion with id 0x%x. Dropping the assertion\n",
                           rc, id);
 
-                CFDictionaryRemoveValue(gAssertionsDict, (uintptr_t)idx);
+                CFDictionaryRemoveValue(gAssertionsDict, (const void *)(uintptr_t)idx);
                 continue;
             }
             if (remoteID == kIOPMNullAssertionID) {
@@ -336,12 +336,12 @@ void offloadAssertions(bool clearOldOnes)
             DEBUG_LOG("powerd returned assertion id 0x%x for async id 0x%x\n",
                       remoteID, id);
 
-            CFDictionaryReplaceValue(gAssertionsDict, (uintptr_t)idx, remoteIDCf);
+            CFDictionaryReplaceValue(gAssertionsDict, (const void *)(uintptr_t)idx, remoteIDCf);
             CFRelease(remoteIDCf);
         }
         else {
             DEBUG_LOG("Notified powerd about already released async id 0x%x\n", id);
-            CFDictionaryRemoveValue(gAssertionsDict, (uintptr_t)idx);
+            CFDictionaryRemoveValue(gAssertionsDict, (const void *)(uintptr_t)idx);
         }
 
     }
@@ -361,7 +361,7 @@ void processCheckAssertionsMsg(xpc_object_t msg)
     for (idx=0; idx < kMaxAsyncAssertions; idx++) {
         IOPMAssertionID id = ASYNC_ID_FROM_IDX(idx);
 
-        if (!CFDictionaryGetValueIfPresent(gAssertionsDict, (uintptr_t)idx, (const void **)&value)) {
+        if (!CFDictionaryGetValueIfPresent(gAssertionsDict, (const void *)(uintptr_t)idx, (const void **)&value)) {
             continue;
         }
 
@@ -413,7 +413,7 @@ void processAssertionTimeout(xpc_object_t msg)
 
     id = xpc_dictionary_get_uint64(msg, kAssertionTimeoutMsg);
     idx = ASYNC_IDX_FROM_ID(id);
-    CFDictionaryRemoveValue(gAssertionsDict, (uintptr_t)idx);
+    CFDictionaryRemoveValue(gAssertionsDict, (const void *)(uintptr_t)idx);
 
     DEBUG_LOG("Received assertion timeout message for asyncId 0x%x\n", id);
 }
@@ -535,12 +535,12 @@ bool createAsyncAssertion(CFDictionaryRef AssertionProperties, IOPMAssertionID *
         initialSetup();
 
         // Generate an id
-        for (idx=gNextAssertionIdx; CFDictionaryContainsKey(gAssertionsDict, (uintptr_t)idx) == true;) {
+        for (idx=gNextAssertionIdx; CFDictionaryContainsKey(gAssertionsDict, (const void *)(uintptr_t)idx) == true;) {
             idx = (idx+1) % kMaxAsyncAssertions;
             if (idx == gNextAssertionIdx) break;
         }
 
-        if (CFDictionaryContainsKey(gAssertionsDict, (uintptr_t)idx) == true) {
+        if (CFDictionaryContainsKey(gAssertionsDict, (const void *)(uintptr_t)idx) == true) {
             created = false;
             return;
         }
@@ -560,7 +560,7 @@ bool createAsyncAssertion(CFDictionaryRef AssertionProperties, IOPMAssertionID *
 
         CFDictionarySetValue(mutableProps, kIOPMAssertionCreateDateKey, start_date);
         CFRelease(start_date);
-        CFDictionarySetValue(gAssertionsDict, (uintptr_t)idx, (const void *)mutableProps);
+        CFDictionarySetValue(gAssertionsDict, (const void *)(uintptr_t)idx, (const void *)mutableProps);
         gNextAssertionIdx = (idx+1) % kMaxAsyncAssertions;
 
         *id = ASYNC_ID_FROM_IDX(idx);
@@ -609,7 +609,7 @@ void releaseAsyncAssertion(IOPMAssertionID AssertionID)
         IOPMAssertionID remoteID;
         CFTypeRef   value;
 
-        if (!CFDictionaryGetValueIfPresent(gAssertionsDict, (uintptr_t)idx, (const void **)&value)) {
+        if (!CFDictionaryGetValueIfPresent(gAssertionsDict, (const void *)(uintptr_t)idx, (const void **)&value)) {
             ERROR_LOG("Failed to get the assertion details for id:0x%x\n", AssertionID);
             return;
         }
@@ -619,7 +619,7 @@ void releaseAsyncAssertion(IOPMAssertionID AssertionID)
             CFNumberGetValue(value, kCFNumberIntType, &remoteID);
             sendAsyncReleaseMsg(remoteID);
 
-            CFDictionaryRemoveValue(gAssertionsDict, (uintptr_t)idx);
+            CFDictionaryRemoveValue(gAssertionsDict, (const void *)(uintptr_t)idx);
             DEBUG_LOG("Releasing assertion id 0x%x asyncId 0x%x\n", remoteID, AssertionID);
             return;
         }
@@ -660,7 +660,7 @@ void setAsyncAssertionProperties(CFMutableDictionaryRef properties, IOPMAssertio
         CFTypeRef   value;
         IOReturn rc = kIOReturnSuccess;
 
-        if (!CFDictionaryGetValueIfPresent(gAssertionsDict, (uintptr_t)idx, (const void **)&value)) {
+        if (!CFDictionaryGetValueIfPresent(gAssertionsDict, (const void *)(uintptr_t)idx, (const void **)&value)) {
             ERROR_LOG("Failed to get the assertion deatils for id:0x%x\n", AssertionID);
             return;
         }
@@ -1952,7 +1952,7 @@ __private_extern__ IOReturn _copyPMServerObject(int selector, int assertionID,
     mach_msg_type_number_t  theResultsCnt   = 0;
     CFDataRef               theResultData   = NULL;
     CFDataRef               inData          = NULL;
-    vm_offset_t             inDataPtr       = NULL;
+    vm_offset_t             inDataPtr       = 0;
     CFIndex                 inDataLen       = 0;
 
     *objectOut = NULL;
@@ -2031,7 +2031,7 @@ IOReturn IOPMCopyAssertionActivityUpdateWithAllocator(CFArrayRef *logUpdates, bo
     uint32_t                of;
     IOReturn                rc = kIOReturnInternalError;
     CFDataRef               unfolder = NULL;
-    vm_offset_t             logPtr = NULL;
+    vm_offset_t             logPtr = 0;
     mach_port_t             pm_server = MACH_PORT_NULL;
     kern_return_t           kern_result;
     mach_msg_type_number_t  logSize = 0;
@@ -2040,7 +2040,7 @@ IOReturn IOPMCopyAssertionActivityUpdateWithAllocator(CFArrayRef *logUpdates, bo
     _pm_connect(&pm_server);
 
     if(pm_server == MACH_PORT_NULL)
-        return NULL;
+        return 0;
 
     kern_result = io_pm_assertion_activity_log(pm_server,
                                                &logPtr, &logSize,
@@ -2139,7 +2139,7 @@ CFDictionaryRef IOPMCopyAssertionActivityAggregateWithAllocator(CFAllocatorRef a
     CFDataRef               unfolder = NULL;
     mach_port_t             pm_server = MACH_PORT_NULL;
     kern_return_t           kern_result;
-    vm_offset_t             addr = NULL;
+    vm_offset_t             addr = 0;
     mach_msg_type_number_t  size = 0;
     CFDictionaryRef  statsData = NULL;
 
@@ -2248,7 +2248,7 @@ IOPMNotificationHandle IOPMScheduleAssertionExceptionNotification(dispatch_queue
 
     hdl = calloc(1, sizeof(_IOPMAssertionExceptionHandle));
     if (!hdl) {
-        return NULL;
+        return 0;
     }
 
     notify_handler_t calloutBlock = ^(int token) {
@@ -2273,7 +2273,7 @@ IOPMNotificationHandle IOPMScheduleAssertionExceptionNotification(dispatch_queue
         hdl = NULL;
     }
 
-    return hdl;
+    return (IOPMNotificationHandle)hdl;
 }
 
 void IOPMUnregisterExceptionNotification(IOPMNotificationHandle handle)

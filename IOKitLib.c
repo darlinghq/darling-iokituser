@@ -2473,7 +2473,7 @@ IORegistryEntryCopyPath(
     if (path_ool && path_oolCnt)
     {
         result = CFStringCreateWithBytes(kCFAllocatorDefault, (const UInt8 *) path_ool, path_oolCnt, kCFStringEncodingUTF8, false);
-	kr = vm_deallocate(mach_task_self(), path_ool, path_oolCnt);
+	kr = vm_deallocate(mach_task_self(), (vm_address_t)path_ool, path_oolCnt);
     }
     else
     {

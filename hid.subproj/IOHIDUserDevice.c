@@ -147,7 +147,7 @@ static const IOHIDObjectClass __IOHIDUserDeviceClass = {
         __IOHIDUserDeviceCopyDebugDescription,  // copyDebugDesc
         NULL,                           // reclaim
         _IOHIDObjectExtRetainCount,     // refcount
-        NULL                            // requiredAlignment
+        0                               // requiredAlignment
     },
     _IOHIDObjectIntRetainCount,
     __IOHIDUserDeviceIntRelease
@@ -210,7 +210,7 @@ IOHIDUserDeviceRef __IOHIDUserDeviceCreate(
     
     device->options = options;
     
-    HIDDEBUGTRACE(kHID_UserDev_Create, device, 0, 0, 0);
+    HIDDEBUGTRACE(kHID_UserDev_Create, (uint64_t)(uintptr_t)device, 0, 0, 0);
     
     return device;
 }
@@ -270,7 +270,7 @@ void __IOHIDUserDeviceExtRelease( CFTypeRef object )
 {
     IOHIDUserDeviceRef device = (IOHIDUserDeviceRef)object;
     
-    HIDDEBUGTRACE(kHID_UserDev_Release, object, 0, 0, 0);
+    HIDDEBUGTRACE(kHID_UserDev_Release, (uint64_t)(uintptr_t)object, 0, 0, 0);
     
     if (device->dispatchQueue) {
         // enforce the call to activate/cancel
@@ -301,7 +301,7 @@ void __IOHIDUserDeviceIntRelease( CFTypeRef object )
 {
     IOHIDUserDeviceRef device = (IOHIDUserDeviceRef)object;
     
-    HIDDEBUGTRACE(kHID_UserDev_Release, object, 0, 0, 0);
+    HIDDEBUGTRACE(kHID_UserDev_Release, (uint64_t)(uintptr_t)object, 0, 0, 0);
     
     __IOHIDUserDeviceDestroyDevice(device);
     
@@ -393,7 +393,7 @@ IOReturn __IOHIDUserDeviceStartDevice(IOHIDUserDeviceRef device, IOOptionBits op
     
     IOHIDUDLog("Start: %@", device);
     
-    HIDDEBUGTRACE(kHID_UserDev_Start, device, options, device->regID, 0);
+    HIDDEBUGTRACE(kHID_UserDev_Start, (uint64_t)(uintptr_t)device, options, device->regID, 0);
 
 error:
     if ( data ) {
@@ -609,7 +609,7 @@ Boolean __IOHIDUserDeviceSetupAsyncSupport(IOHIDUserDeviceRef device)
     
 exit:
     
-    HIDDEBUGTRACE(kHID_UserDev_AsyncSupport, device, result, 0, 0);
+    HIDDEBUGTRACE(kHID_UserDev_AsyncSupport, (uint64_t)(uintptr_t)device, result, 0, 0);
     
     return result;
 }
@@ -660,7 +660,7 @@ void IOHIDUserDeviceScheduleWithRunLoop(IOHIDUserDeviceRef device, CFRunLoopRef 
 //------------------------------------------------------------------------------
 void IOHIDUserDeviceUnscheduleFromRunLoop(IOHIDUserDeviceRef device, CFRunLoopRef runLoop __unused, CFStringRef runLoopMode __unused)
 {
-    HIDDEBUGTRACE(kHID_UserDev_Unschedule, device, 0, 0, 0);
+    HIDDEBUGTRACE(kHID_UserDev_Unschedule, (uint64_t)(uintptr_t)device, 0, 0, 0);
     
     os_assert(device->runLoop && !device->dispatchQueue,
               "Unschedule failed queue: %p runLoop: %p", device->dispatchQueue, device->runLoop);
@@ -695,7 +695,7 @@ void IOHIDUserDeviceUnscheduleFromDispatchQueue(IOHIDUserDeviceRef device,
 void IOHIDUserDeviceSetDispatchQueue(IOHIDUserDeviceRef device,
                                      dispatch_queue_t queue)
 {
-    HIDDEBUGTRACE(kHID_UserDev_ScheduleDispatch, device, 0, 0, 0);
+    HIDDEBUGTRACE(kHID_UserDev_ScheduleDispatch, (uint64_t)(uintptr_t)device, 0, 0, 0);
     
     os_assert(__IOHIDUserDeviceSetupAsyncSupport(device));
     
@@ -791,7 +791,7 @@ void IOHIDUserDeviceActivate(IOHIDUserDeviceRef device)
 //------------------------------------------------------------------------------
 void IOHIDUserDeviceCancel(IOHIDUserDeviceRef device)
 {
-    HIDDEBUGTRACE(kHID_UserDev_UnscheduleDispatch, device, 0, 0, 0);
+    HIDDEBUGTRACE(kHID_UserDev_UnscheduleDispatch, (uint64_t)(uintptr_t)device, 0, 0, 0);
     
     if (atomic_fetch_or(&device->dispatchStateMask, kIOHIDDispatchStateCancelled) & kIOHIDDispatchStateCancelled) {
         return;
@@ -906,7 +906,7 @@ void __IOHIDUserDeviceQueueCallback(CFMachPortRef port __unused, void *msg __unu
     IOHIDUserDeviceRef device = (IOHIDUserDeviceRef)info;
     kern_return_t kr;
     
-    HIDDEBUGTRACE(kHID_UserDev_QueueCallback, device, 0, 0, 0);
+    HIDDEBUGTRACE(kHID_UserDev_QueueCallback, (uint64_t)(uintptr_t)device, 0, 0, 0);
     
     device->queueCallbackTS = mach_continuous_time();
 
@@ -954,7 +954,7 @@ void __IOHIDUserDeviceQueueCallback(CFMachPortRef port __unused, void *msg __unu
             ++(device->statistics.setreport);
             
             if ( device->setReport.callback ) {
-                HIDDEBUGTRACE(kHID_UserDev_SetReportCallback, device, 0, 0, 0);
+                HIDDEBUGTRACE(kHID_UserDev_SetReportCallback, (uint64_t)(uintptr_t)device, 0, 0, 0);
                 response[kIOHIDResourceUserClientResponseIndexResult] = (*device->setReport.callback)(device->setReport.refcon, header->type, reportID, report, reportLength);
             } else if (device->setReportBlock) {
                 response[kIOHIDResourceUserClientResponseIndexResult] = (device->setReportBlock)(header->type,
@@ -1022,7 +1022,7 @@ void __IOHIDUserDeviceHandleReportAsyncCallback(void *refcon, IOReturn result)
 {
     IOHIDDeviceHandleReportAsyncContext *pContext = (IOHIDDeviceHandleReportAsyncContext *)refcon;
     
-    HIDDEBUGTRACE(kHID_UserDev_HandleReportCallback, pContext, 0, 0, 0);
+    HIDDEBUGTRACE(kHID_UserDev_HandleReportCallback, (uint64_t)(uintptr_t)pContext, 0, 0, 0);
     
     if (pContext->callback)
         pContext->callback(pContext->refcon, result);
@@ -1068,7 +1068,7 @@ IOReturn IOHIDUserDeviceHandleReportWithTimeStamp(IOHIDUserDeviceRef device, uin
     timestamp = dyn_rosetta_is_current_process_translated() ?
         dyn_rosetta_convert_to_system_absolute_time(timestamp) : timestamp;
 
-    HIDDEBUGTRACE(kHID_UserDev_HandleReport, timestamp, device, reportLength, 0);
+    HIDDEBUGTRACE(kHID_UserDev_HandleReport, timestamp, (uint64_t)(uintptr_t)device, reportLength, 0);
     ++(device->statistics.handlereport);
     kr = IOConnectCallMethod(device->connect, kIOHIDResourceDeviceUserClientMethodHandleReport, &timestamp, 1, report, reportLength, NULL, NULL, NULL, NULL);
     if (kr) {

@@ -603,7 +603,7 @@ IOReturn IOPMCancelAllScheduledPowerEvents( void )
         goto exit;
     }
 
-    io_pm_schedule_power_event(pm_server, NULL, NULL, kIOPMCancelAllScheduledEvents, &ret);
+    io_pm_schedule_power_event(pm_server, 0, 0, kIOPMCancelAllScheduledEvents, &ret);
 exit:
 
     if (pm_server != MACH_PORT_NULL)
