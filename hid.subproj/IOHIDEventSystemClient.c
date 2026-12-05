@@ -69,7 +69,7 @@ IOHIDEventSystemClientRef IOHIDEventSystemClientCreate(CFAllocatorRef allocator)
 
 // hidsystem.subproj/IOHIDEventSystemClient.h: a client that reads and sets the event system's properties. There is no event
 // system here, so it is an empty client like IOHIDEventSystemClientCreate's: IOHIDEventSystemClientCopyProperty returns NULL and
-// IOHIDEventSystemClientSetProperty false for it. World of Warcraft makes one at startup.
+// IOHIDEventSystemClientSetProperty false for it.
 IOHIDEventSystemClientRef IOHIDEventSystemClientCreateSimpleClient(CFAllocatorRef allocator) {
 	return IOHIDEventSystemClientCreateWithType(allocator, 0, NULL);
 };
