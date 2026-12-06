@@ -143,7 +143,16 @@ IOFindPlugIns( io_service_t service,
             }
         }
 
+#ifdef __ppc__
+        /* OSKext (Mac OS X 10.6) is not part of the ppc slice; Mac OS X 10.4 and 10.5 had the kexts in one folder */
+        CFURLRef systemExtensionsURL = CFURLCreateWithFileSystemPath(NULL, CFSTR("/System/Library/Extensions"),
+            kCFURLPOSIXPathStyle, TRUE);
+        CFArrayRef extensionsFolderURLs = CFArrayCreate(NULL, (const void **) &systemExtensionsURL, 1,
+            &kCFTypeArrayCallBacks);
+        CFRelease(systemExtensionsURL);
+#else
         CFArrayRef extensionsFolderURLs = OSKextGetSystemExtensionsFolderURLs();
+#endif
         CFIndex count = CFArrayGetCount(extensionsFolderURLs);
         for (CFIndex i = 0; i < count; i++) {
             CFURLRef directoryURL = CFArrayGetValueAtIndex(extensionsFolderURLs, i);
@@ -161,6 +170,9 @@ IOFindPlugIns( io_service_t service,
                 }
             }
         }
+#ifdef __ppc__
+        CFRelease(extensionsFolderURLs);
+#endif
     } while ( FALSE );
 #if 0
     const char *    myPtr;
