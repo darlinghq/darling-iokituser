@@ -327,7 +327,12 @@ IODisplayCreateOverrides( io_service_t framebuffer, IOOptionBits options,
         uint8_t g = 0;
         uint8_t b = 0;
         
+#ifdef __ppc__
+        /* the platform support functions are not part of the ppc slice */
+        IOReturn ret = kIOReturnUnsupported;
+#else
         IOReturn ret = IOPlatformGetDeviceColor(kIOPlatformDeviceEnclosureColorKey, &r, &g, &b);
+#endif
         
         if (ret == kIOReturnSuccess)
             snprintf(enclosureColor, sizeof(enclosureColor), "-%x%x%x", r, g, b);

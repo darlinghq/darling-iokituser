@@ -185,6 +185,7 @@ IOMasterPort( mach_port_t bootstrapPort __unused, mach_port_t * masterPort )
     host_port = mach_host_self();
     result = host_get_io_master(host_port, masterPort);
 
+#ifdef __BLOCKS__
     static dispatch_once_t versionOnce;
     dispatch_once(&versionOnce, ^{
 #if IOKIT_SERVER_VERSION >= 20140421
@@ -194,6 +195,7 @@ IOMasterPort( mach_port_t bootstrapPort __unused, mach_port_t * masterPort )
 #endif /* IOKIT_SERVER_VERSION >= 20140421 */
 	if (gIOKitLibServerVersion < 20140421) gIOKitLibSerializeOptions &= ~kIOCFSerializeToBinary;
     });
+#endif /* __BLOCKS__ */
 
    /* Dispose of the host port to prevent security breaches and port
     * leaks. We don't care about the kern_return_t value of this
@@ -903,10 +905,12 @@ IONotificationPortDestroy(
 		CFRelease(notify->source);
 	}
 
+#ifdef __BLOCKS__
 	if (notify->dispatchSource) {
 		dispatch_source_cancel(notify->dispatchSource);
 		dispatch_release(notify->dispatchSource);
 	}
+#endif
 
 	IONotificationPortRelease(notify);
 }
@@ -985,6 +989,9 @@ IONotificationPortSetImportanceReceiver(IONotificationPortRef notify)
 	return (kr);
 }
 
+/* Notification ports on dispatch queues (Mac OS X 10.6) need Blocks and libdispatch, which the ppc slice does not
+ * have: Mac OS X 10.4 and 10.5 had neither. */
+#ifdef __BLOCKS__
 boolean_t _IODispatchCalloutWithDispatch(mach_msg_header_t *msg, mach_msg_header_t *reply)
 {
     mig_reply_setup(msg, reply);
@@ -1020,6 +1027,7 @@ IONotificationPortSetDispatchQueue(IONotificationPortRef notify, dispatch_queue_
 	notify->dispatchSource = dispatchSource;
 	dispatch_activate(dispatchSource);
 }
+#endif /* __BLOCKS__ */
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
@@ -1481,6 +1489,9 @@ IOServiceRequestProbe(
     return( io_service_request_probe( service, options ));
 }
 
+/* IOServiceAuthorize (10.12) and IOServiceOpenAsFileDescriptor ask agents over XPC, with a Block as the event
+ * handler: not in the ppc slice. */
+#ifdef __BLOCKS__
 kern_return_t
 IOServiceAuthorize(
 	io_service_t	service,
@@ -1652,6 +1663,7 @@ IOServiceOpenAsFileDescriptor(
 
     return fd;
 }
+#endif /* __BLOCKS__ */
 
 kern_return_t
 _IOServiceGetAuthorizationID(
