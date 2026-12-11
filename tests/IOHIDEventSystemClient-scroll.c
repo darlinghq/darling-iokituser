@@ -91,6 +91,7 @@ int main(void)
         .received = dispatch_semaphore_create(0),
         .filtered = dispatch_semaphore_create(0),
     };
+    struct ScrollResult *context = &result;
     atomic_init(&result.axes, 0);
     atomic_init(&result.eventCount, 0);
     io_connect_t feed = IO_OBJECT_NULL;
@@ -114,19 +115,21 @@ int main(void)
     dispatch_queue_set_specific(queue, &queueKey, &queueKey, NULL);
     IOHIDEventSystemClientScheduleWithDispatchQueue(client, queue);
     dispatch_sync(queue, ^{
-        IOHIDEventSystemClientRegisterEventCallback(client, receivedEvent, &result, NULL);
-        IOHIDEventSystemClientRegisterEventFilterCallback(client, filterWheel, &result, NULL);
+        IOHIDEventSystemClientRegisterEventCallback(client, receivedEvent, context, NULL);
+        IOHIDEventSystemClientRegisterEventFilterCallback(client, filterWheel, context, NULL);
     });
 
     const struct FeedValue filteredWheel = { kHIDPage_Consumer, kHIDUsage_Csmr_ACPan, 6 };
     kern_return_t posted = IOConnectCallStructMethod(feed, postInputFrame,
         &filteredWheel, sizeof(filteredWheel), NULL, NULL);
-    bool filtered = posted == KERN_SUCCESS &&
+    kern_return_t filterPost = posted;
+    bool filterCalled = posted == KERN_SUCCESS &&
         dispatch_semaphore_wait(result.filtered, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0;
     dispatch_sync(queue, ^{
-        IOHIDEventSystemClientUnregisterEventFilterCallback(client, filterWheel, &result, NULL);
+        IOHIDEventSystemClientUnregisterEventFilterCallback(client, filterWheel, context, NULL);
     });
-    filtered = filtered && atomic_load(&result.eventCount) == 0;
+    unsigned int observedBeforeUnregister = atomic_load(&result.eventCount);
+    bool filtered = filterCalled && observedBeforeUnregister == 0;
 
     const struct FeedValue wheel[] = {
         { kHIDPage_GenericDesktop, kHIDUsage_GD_Wheel, 3 },
@@ -136,7 +139,7 @@ int main(void)
     bool passed = posted == KERN_SUCCESS &&
         dispatch_semaphore_wait(result.received, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0;
     dispatch_sync(queue, ^{
-        IOHIDEventSystemClientUnregisterEventCallback(client, receivedEvent, &result, NULL);
+        IOHIDEventSystemClientUnregisterEventCallback(client, receivedEvent, context, NULL);
     });
     IOHIDEventSystemClientCancel(client);
     dispatch_sync(queue, ^{});
@@ -146,7 +149,15 @@ int main(void)
     dispatch_release(result.filtered);
     dispatch_release(result.received);
 
-    puts(passed && filtered ? "PASS: HID wheel filters and callbacks" :
-        "FAIL: missing HID wheel event or incorrect filter, sender, axes, or queue");
+    if (!filtered) {
+        fprintf(stderr, "FAIL: filter report returned %#x, filter called %d, observers called %u\n",
+            filterPost, filterCalled, observedBeforeUnregister);
+    }
+    if (!passed) {
+        fprintf(stderr, "FAIL: unfiltered report returned %#x, validated axes %#x\n",
+            posted, atomic_load(&result.axes));
+    }
+    if (passed && filtered)
+        puts("PASS: HID wheel filters and callbacks");
     return passed && filtered ? 0 : 1;
 }
