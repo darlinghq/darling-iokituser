@@ -28,7 +28,9 @@ static char queueKey;
 struct ScrollResult {
     uint64_t expectedID;
     dispatch_semaphore_t received;
+    dispatch_semaphore_t filtered;
     atomic_uint axes;
+    atomic_uint eventCount;
 };
 
 static void receivedEvent(void *target, void *refcon, void *sender, IOHIDEventRef event)
@@ -50,9 +52,22 @@ static void receivedEvent(void *target, void *refcon, void *sender, IOHIDEventRe
 
     double x = IOHIDEventGetDoubleValue(event, kIOHIDEventFieldScrollX);
     double y = IOHIDEventGetDoubleValue(event, kIOHIDEventFieldScrollY);
+    atomic_fetch_add(&result->eventCount, 1);
     unsigned int axes = x == -2 && y == 0 ? 1 : (x == 0 && y == 3 ? 2 : 0);
     if ((atomic_fetch_or(&result->axes, axes) | axes) == 3)
         dispatch_semaphore_signal(result->received);
+}
+
+static boolean_t filterWheel(void *target, void *refcon, void *sender, IOHIDEventRef event)
+{
+    struct ScrollResult *result = target;
+    if (dispatch_get_specific(&queueKey) == &queueKey && sender &&
+        IOHIDEventGetType(event) == kIOHIDEventTypeScroll &&
+        IOHIDEventGetDoubleValue(event, kIOHIDEventFieldScrollX) != 0) {
+        dispatch_semaphore_signal(result->filtered);
+        return true;
+    }
+    return false;
 }
 
 int main(void)
@@ -72,8 +87,12 @@ int main(void)
         return 1;
     }
 
-    struct ScrollResult result = { .received = dispatch_semaphore_create(0) };
+    struct ScrollResult result = {
+        .received = dispatch_semaphore_create(0),
+        .filtered = dispatch_semaphore_create(0),
+    };
     atomic_init(&result.axes, 0);
+    atomic_init(&result.eventCount, 0);
     io_connect_t feed = IO_OBJECT_NULL;
     if (IORegistryEntryGetRegistryEntryID(service, &result.expectedID) != KERN_SUCCESS ||
         IOServiceOpen(service, mach_task_self(), virtualFeedConnection, &feed) != KERN_SUCCESS) {
@@ -93,24 +112,41 @@ int main(void)
 
     dispatch_queue_t queue = dispatch_queue_create("hid-wheel-test", DISPATCH_QUEUE_SERIAL);
     dispatch_queue_set_specific(queue, &queueKey, &queueKey, NULL);
-    IOHIDEventSystemClientRegisterEventCallback(client, receivedEvent, &result, NULL);
     IOHIDEventSystemClientScheduleWithDispatchQueue(client, queue);
+    dispatch_sync(queue, ^{
+        IOHIDEventSystemClientRegisterEventCallback(client, receivedEvent, &result, NULL);
+        IOHIDEventSystemClientRegisterEventFilterCallback(client, filterWheel, &result, NULL);
+    });
+
+    const struct FeedValue filteredWheel = { kHIDPage_Consumer, kHIDUsage_Csmr_ACPan, 6 };
+    kern_return_t posted = IOConnectCallStructMethod(feed, postInputFrame,
+        &filteredWheel, sizeof(filteredWheel), NULL, NULL);
+    bool filtered = posted == KERN_SUCCESS &&
+        dispatch_semaphore_wait(result.filtered, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0;
+    dispatch_sync(queue, ^{
+        IOHIDEventSystemClientUnregisterEventFilterCallback(client, filterWheel, &result, NULL);
+    });
+    filtered = filtered && atomic_load(&result.eventCount) == 0;
 
     const struct FeedValue wheel[] = {
         { kHIDPage_GenericDesktop, kHIDUsage_GD_Wheel, 3 },
         { kHIDPage_Consumer, kHIDUsage_Csmr_ACPan, -2 },
     };
-    kern_return_t posted = IOConnectCallStructMethod(feed, postInputFrame, wheel, sizeof(wheel), NULL, NULL);
+    posted = IOConnectCallStructMethod(feed, postInputFrame, wheel, sizeof(wheel), NULL, NULL);
     bool passed = posted == KERN_SUCCESS &&
         dispatch_semaphore_wait(result.received, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0;
+    dispatch_sync(queue, ^{
+        IOHIDEventSystemClientUnregisterEventCallback(client, receivedEvent, &result, NULL);
+    });
     IOHIDEventSystemClientCancel(client);
     dispatch_sync(queue, ^{});
     CFRelease(client);
     IOServiceClose(feed);
     dispatch_release(queue);
+    dispatch_release(result.filtered);
     dispatch_release(result.received);
 
-    puts(passed ? "PASS: virtual wheel input reached the HID event client" :
-        "FAIL: missing HID wheel event or incorrect sender, axes, or queue");
-    return passed ? 0 : 1;
+    puts(passed && filtered ? "PASS: HID wheel filters and callbacks" :
+        "FAIL: missing HID wheel event or incorrect filter, sender, axes, or queue");
+    return passed && filtered ? 0 : 1;
 }
