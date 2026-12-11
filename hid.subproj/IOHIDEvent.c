@@ -59,8 +59,8 @@ CFIndex IOHIDEventGetIntegerValue(IOHIDEventRef event, IOHIDEventField field) {
 	return 0;
 };
 
-double IOHIDEventGetFloatValue(IOHIDEventRef event, IOHIDEventField field) {
-	return IOHIDEventGetDoubleValue(event, field);
+IOHIDFloat IOHIDEventGetFloatValue(IOHIDEventRef event, IOHIDEventField field) {
+	return (IOHIDFloat)IOHIDEventGetDoubleValue(event, field);
 };
 
 void IOHIDEventGetVendorDefinedData(IOHIDEventRef event, uint8_t** data, CFIndex* data_length) {
