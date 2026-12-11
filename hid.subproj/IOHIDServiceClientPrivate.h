@@ -9,6 +9,7 @@
 #define IOHIDServiceClientPrivate_h
 
 #include <IOKit/hid/IOHIDServiceClient.h>
+#include <IOKit/hid/IOHIDDevice.h>
 
 __BEGIN_DECLS
 
@@ -17,6 +18,9 @@ CF_IMPLICIT_BRIDGING_ENABLED
 
 CF_EXPORT
 IOHIDServiceClientRef _Nullable _IOHIDServiceClientCreatePrivate(CFAllocatorRef _Nullable allocator);
+
+CF_EXPORT
+IOHIDServiceClientRef _Nullable _IOHIDServiceClientCreateWithDevice(IOHIDDeviceRef device);
 
 CF_EXPORT
 void _IOHIDServiceClientReleasePrivate(IOHIDServiceClientRef service);

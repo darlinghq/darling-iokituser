@@ -6,6 +6,8 @@
 //
 
 #import <IOKit/hid/IOHIDServiceClient.h>
+#import <IOKit/hid/IOHIDServiceClientPrivate.h>
+#import <IOKit/IOKitLib.h>
 #import "HIDServiceClientBase.h"
 
 CFTypeID IOHIDServiceClientGetTypeID(void)
@@ -18,3 +20,27 @@ IOHIDServiceClientRef _IOHIDServiceClientCreatePrivate(CFAllocatorRef allocator 
     return (__bridge IOHIDServiceClientRef)[[HIDServiceClient alloc] init];
 }
 
+IOHIDServiceClientRef _IOHIDServiceClientCreateWithDevice(IOHIDDeviceRef device)
+{
+    return (__bridge IOHIDServiceClientRef)[[HIDServiceClient alloc] initWithDevice:device];
+}
+
+CFTypeRef IOHIDServiceClientGetRegistryID(IOHIDServiceClientRef service)
+{
+    return [(__bridge HIDServiceClient *)service registryID];
+}
+
+boolean_t IOHIDServiceClientConformsTo(IOHIDServiceClientRef service, uint32_t usagePage, uint32_t usage)
+{
+    IOHIDDeviceRef device = [(__bridge HIDServiceClient *)service device];
+    return device && IOHIDDeviceConformsTo(device, usagePage, usage);
+}
+
+CFTypeRef IOHIDServiceClientCopyProperty(IOHIDServiceClientRef service, CFStringRef key)
+{
+    IOHIDDeviceRef device = [(__bridge HIDServiceClient *)service device];
+    if (!device)
+        return NULL;
+
+    return IORegistryEntryCreateCFProperty(IOHIDDeviceGetService(device), key, kCFAllocatorDefault, 0);
+}

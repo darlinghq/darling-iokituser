@@ -7,19 +7,9 @@
 
 DARLING_STUB_HEADER;
 
-boolean_t IOHIDServiceClientConformsTo(IOHIDServiceClientRef service, uint32_t usagePage, uint32_t usage) {
-	DARLING_STUB_LOG;
-	return 0;
-};
-
 CFStringRef IOHIDServiceClientCopyDescription(IOHIDServiceClientRef service) {
 	DARLING_STUB_LOG;
 	return CFSTR("");
-};
-
-CFTypeRef IOHIDServiceClientCopyProperty(IOHIDServiceClientRef service, CFStringRef key) {
-	DARLING_STUB_LOG;
-	return NULL;
 };
 
 IOHIDEventRef IOHIDServiceClientCopyEvent(IOHIDServiceClientRef service, int64_t type, int32_t options, int64_t matching) {
