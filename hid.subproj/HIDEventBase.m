@@ -10,6 +10,15 @@
 #import <IOKit/hid/IOHIDEventData.h>
 #import <IOKit/hid/IOHIDLibPrivate.h>
 #import "HIDEventBasePrivate.h"
+#include <math.h>
+
+static IOFixed scrollAxisToFixed(IOHIDFloat value)
+{
+    // The minimum signed 16.16 value is the reserved NaN representation.
+    if (!(value > -32768.0 && value < 32768.0))
+        return kIOFixedNaN;
+    return CAST_DOUBLE_TO_FIXED(value);
+}
 
 @implementation HIDEvent
 
@@ -24,12 +33,16 @@
 {
     self = [super init];
     
-    if (!self || size < sizeof(IOHIDEventData)) {
+    if (!self)
+        return nil;
+    if (size < sizeof(IOHIDEventData) || size > UINT32_MAX) {
+        [self release];
         return nil;
     }
     
     _event.eventData = (IOHIDEventData *)malloc(size);
     if (_event.eventData == NULL) {
+        [self release];
         return nil;
     }
     
@@ -43,6 +56,53 @@
     _event.eventData->options = options;
     
     return self;
+}
+
+- (double)doubleValueForField:(IOHIDEventField)field
+{
+    IOHIDEventData *data = _event.eventData;
+    IOHIDEventType type = IOHIDEventFieldEventType(field);
+    if (!data || data->type != type)
+        return 0.0;
+
+    size_t minimumSize = 0;
+    IOHIDEventGetSize(type, minimumSize);
+    if (!minimumSize || data->size < minimumSize)
+        return 0.0;
+
+    double value = 0.0;
+    switch (type) {
+        IOHIDEventGetDoubleFieldsMacro(data, field);
+    }
+    return value;
+}
+
+- (IOOptionBits)eventFlags
+{
+    return _event.eventData ? _event.eventData->options : 0;
+}
+
+- (IOHIDEventType)eventType
+{
+    return _event.eventData ? _event.eventData->type : kIOHIDEventTypeNULL;
+}
+
+- (uint64_t)eventTimeStamp
+{
+    return _event.timeStamp;
+}
+
+- (IOHIDEventSenderID)eventSenderID
+{
+    return _event.senderID;
+}
+
+- (void)setScrollX:(IOHIDFloat)x y:(IOHIDFloat)y z:(IOHIDFloat)z
+{
+    IOHIDScrollEventData *data = (IOHIDScrollEventData *)_event.eventData;
+    data->position.x = scrollAxisToFixed(x);
+    data->position.y = scrollAxisToFixed(y);
+    data->position.z = scrollAxisToFixed(z);
 }
 
 - (void)dealloc
