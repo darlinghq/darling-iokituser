@@ -7,21 +7,52 @@
 #include <CoreFoundation/CFRuntime.h>
 #include <os/lock.h>
 #include <pthread.h>
+#include <stdatomic.h>
+#include <stdlib.h>
 #include "stub-log.h"
 
 DARLING_STUB_HEADER;
 
-// following the same pattern as `IOHIDValue.c`
+typedef struct {
+	IOHIDServiceClientCallback callback;
+	void *target;
+	void *refcon;
+} __IOHIDServiceCallback;
+
+typedef struct {
+	__IOHIDServiceCallback match;
+	dispatch_queue_t queue;
+	atomic_uint refCount;
+	atomic_bool cancelled;
+} __IOHIDServiceDelivery;
+
 typedef struct __IOHIDEventSystemClient {
 	CFRuntimeBase cfBase;
 	os_unfair_lock lock;
 	IOHIDManagerRef manager;
+	dispatch_queue_t queue;
+	__IOHIDServiceCallback match;
+	__IOHIDServiceDelivery *delivery;
+	bool cancelled;
 } __IOHIDEventSystemClient;
+
+static void __IOHIDServiceDeliveryRelease(__IOHIDServiceDelivery *delivery) {
+	if (atomic_fetch_sub(&delivery->refCount, 1) == 1) {
+		dispatch_release(delivery->queue);
+		free(delivery);
+	}
+}
 
 static void __IOHIDEventSystemClientFinalize(CFTypeRef object) {
 	IOHIDEventSystemClientRef client = (IOHIDEventSystemClientRef)object;
+	if (client->delivery) {
+		atomic_store(&client->delivery->cancelled, true);
+		IOHIDManagerCancel(client->manager);
+	}
 	if (client->manager)
 		CFRelease(client->manager);
+	if (client->queue)
+		dispatch_release(client->queue);
 }
 
 static const CFRuntimeClass __IOHIDEventSystemClientClass = {
@@ -82,6 +113,63 @@ static void __IOHIDEventSystemClientAppendService(const void *value, void *conte
 	}
 }
 
+static IOHIDManagerRef __IOHIDEventSystemClientCreateManager(CFAllocatorRef allocator, CFArrayRef multiple) {
+	IOHIDManagerRef manager = IOHIDManagerCreate(allocator, kIOHIDManagerOptionNone);
+	if (manager)
+		IOHIDManagerSetDeviceMatchingMultiple(manager, multiple);
+	return manager;
+}
+
+static void __IOHIDEventSystemClientDeviceMatched(void *context, IOReturn result, void *sender, IOHIDDeviceRef device) {
+	__IOHIDServiceDelivery *delivery = context;
+	if (result != kIOReturnSuccess || atomic_load(&delivery->cancelled))
+		return;
+
+	// IOHIDManager can report the devices already present synchronously
+	// during activation. Deliver those notifications on the client's queue too.
+	atomic_fetch_add(&delivery->refCount, 1);
+	CFRetain(device);
+	dispatch_async(delivery->queue, ^{
+		if (!atomic_load(&delivery->cancelled)) {
+			IOHIDServiceClientRef service = _IOHIDServiceClientCreateWithDevice(device);
+			if (service) {
+				delivery->match.callback(delivery->match.target, delivery->match.refcon, service);
+				CFRelease(service);
+			}
+		}
+		CFRelease(device);
+		__IOHIDServiceDeliveryRelease(delivery);
+	});
+}
+
+// The manager holds the delivery context until its queue has drained. This lets
+// a callback cancel or release the event client without retaining it indefinitely.
+static __IOHIDServiceDelivery *__IOHIDEventSystemClientStartManager(IOHIDEventSystemClientRef client, IOHIDManagerRef manager) {
+	__IOHIDServiceDelivery *delivery = malloc(sizeof(*delivery));
+	if (!delivery)
+		return NULL;
+
+	delivery->match = client->match;
+	delivery->queue = dispatch_queue_create_with_target("IOHIDEventSystemClient", DISPATCH_QUEUE_SERIAL, client->queue);
+	if (!delivery->queue) {
+		free(delivery);
+		return NULL;
+	}
+	atomic_init(&delivery->refCount, 1);
+	atomic_init(&delivery->cancelled, false);
+	if (delivery->match.callback)
+		IOHIDManagerRegisterDeviceMatchingCallback(manager, __IOHIDEventSystemClientDeviceMatched, delivery);
+
+	IOHIDManagerSetDispatchQueue(manager, delivery->queue);
+	CFRetain(manager);
+	IOHIDManagerSetCancelHandler(manager, ^{
+		__IOHIDServiceDeliveryRelease(delivery);
+		CFRelease(manager);
+	});
+	IOHIDManagerActivate(manager);
+	return delivery;
+}
+
 CFArrayRef IOHIDEventSystemClientCopyServices(IOHIDEventSystemClientRef client) {
 	CFAllocatorRef allocator = CFGetAllocator(client);
 	CFMutableArrayRef services = CFArrayCreateMutable(allocator, 0, &kCFTypeArrayCallBacks);
@@ -89,11 +177,8 @@ CFArrayRef IOHIDEventSystemClientCopyServices(IOHIDEventSystemClientRef client) 
 		return NULL;
 
 	os_unfair_lock_lock(&client->lock);
-	if (!client->manager) {
-		client->manager = IOHIDManagerCreate(allocator, kIOHIDManagerOptionNone);
-		if (client->manager)
-			IOHIDManagerSetDeviceMatchingMultiple(client->manager, NULL);
-	}
+	if (!client->manager && !client->cancelled)
+		client->manager = __IOHIDEventSystemClientCreateManager(allocator, NULL);
 	CFSetRef devices = IOHIDManagerCopyDevices(client->manager);
 	os_unfair_lock_unlock(&client->lock);
 
@@ -135,10 +220,33 @@ void IOHIDEventSystemClientSetMatching(IOHIDEventSystemClientRef client, CFDicti
 
 void IOHIDEventSystemClientSetMatchingMultiple(IOHIDEventSystemClientRef client, CFArrayRef multiple) {
 	os_unfair_lock_lock(&client->lock);
-	if (!client->manager)
-		client->manager = IOHIDManagerCreate(CFGetAllocator(client), kIOHIDManagerOptionNone);
-	if (client->manager)
+	if (client->cancelled) {
+		os_unfair_lock_unlock(&client->lock);
+		return;
+	}
+	if (!client->manager) {
+		client->manager = __IOHIDEventSystemClientCreateManager(CFGetAllocator(client), multiple);
+	} else if (!client->delivery) {
 		IOHIDManagerSetDeviceMatchingMultiple(client->manager, multiple);
+	} else {
+		// IOHIDManager's matching is fixed after activation. Start a manager
+		// with the new match and let the previous one drain on cancellation.
+		IOHIDManagerRef replacement = __IOHIDEventSystemClientCreateManager(CFGetAllocator(client), multiple);
+		if (replacement) {
+			__IOHIDServiceDelivery *replacementDelivery = __IOHIDEventSystemClientStartManager(client, replacement);
+			if (replacementDelivery) {
+				IOHIDManagerRef previous = client->manager;
+				atomic_store(&client->delivery->cancelled, true);
+				client->manager = replacement;
+				client->delivery = replacementDelivery;
+				os_unfair_lock_unlock(&client->lock);
+				IOHIDManagerCancel(previous);
+				CFRelease(previous);
+				return;
+			}
+			CFRelease(replacement);
+		}
+	}
 	os_unfair_lock_unlock(&client->lock);
 }
 
@@ -147,13 +255,48 @@ Boolean IOHIDEventSystemClientSetProperty(IOHIDEventSystemClientRef client, CFSt
 	return 0;
 };
 
-// There is no event system to deliver events or service changes, so the client never calls back;
-// the queue is not used.
+void IOHIDEventSystemClientRegisterDeviceMatchingCallback(IOHIDEventSystemClientRef client, IOHIDServiceClientCallback callback, void *target, void *refcon) {
+	os_unfair_lock_lock(&client->lock);
+	if (!client->delivery && !client->cancelled)
+		client->match = (__IOHIDServiceCallback){ .callback = callback, .target = target, .refcon = refcon };
+	os_unfair_lock_unlock(&client->lock);
+}
+
 void IOHIDEventSystemClientSetDispatchQueue(IOHIDEventSystemClientRef client, dispatch_queue_t queue) {
+	os_unfair_lock_lock(&client->lock);
+	if (queue && !client->queue && !client->cancelled) {
+		dispatch_retain(queue);
+		client->queue = queue;
+	}
+	os_unfair_lock_unlock(&client->lock);
 };
 
 void IOHIDEventSystemClientActivate(IOHIDEventSystemClientRef client) {
+	os_unfair_lock_lock(&client->lock);
+	if (client->queue && !client->delivery && !client->cancelled) {
+		if (!client->manager)
+			client->manager = __IOHIDEventSystemClientCreateManager(CFGetAllocator(client), NULL);
+		if (client->manager)
+			client->delivery = __IOHIDEventSystemClientStartManager(client, client->manager);
+	}
+	os_unfair_lock_unlock(&client->lock);
 };
 
 void IOHIDEventSystemClientCancel(IOHIDEventSystemClientRef client) {
+	os_unfair_lock_lock(&client->lock);
+	IOHIDManagerRef manager = client->manager;
+	__IOHIDServiceDelivery *delivery = client->delivery;
+	if (delivery)
+		atomic_store(&delivery->cancelled, true);
+	client->cancelled = true;
+	client->delivery = NULL;
+	os_unfair_lock_unlock(&client->lock);
+
+	if (delivery)
+		IOHIDManagerCancel(manager);
 };
+
+void IOHIDEventSystemClientScheduleWithDispatchQueue(IOHIDEventSystemClientRef client, dispatch_queue_t queue) {
+	IOHIDEventSystemClientSetDispatchQueue(client, queue);
+	IOHIDEventSystemClientActivate(client);
+}
