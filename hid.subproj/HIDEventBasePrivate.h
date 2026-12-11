@@ -16,6 +16,7 @@
                                  type:(IOHIDEventType)type
                             timestamp:(uint64_t)timestamp
                               options:(uint32_t)options;
+- (double)doubleValueForField:(IOHIDEventField)field;
 
 @end
 

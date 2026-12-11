@@ -36,6 +36,7 @@ CFArrayRef IOHIDEventGetChildren(IOHIDEventRef event);
 IOHIDEventType IOHIDEventGetType(IOHIDEventRef event);
 
 double IOHIDEventGetFloatValue(IOHIDEventRef event, IOHIDEventField field);
+double IOHIDEventGetDoubleValue(IOHIDEventRef event, IOHIDEventField field);
 
 CFIndex IOHIDEventGetIntegerValue(IOHIDEventRef event, IOHIDEventField field);
 

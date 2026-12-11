@@ -60,7 +60,7 @@ CFIndex IOHIDEventGetIntegerValue(IOHIDEventRef event, IOHIDEventField field) {
 };
 
 double IOHIDEventGetFloatValue(IOHIDEventRef event, IOHIDEventField field) {
-	return 0.0;
+	return IOHIDEventGetDoubleValue(event, field);
 };
 
 IOHIDEventType IOHIDEventGetType(IOHIDEventRef event) {

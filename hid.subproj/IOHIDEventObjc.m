@@ -14,6 +14,11 @@ CFTypeID IOHIDEventGetTypeID(void)
     return (CFTypeID)[HIDEvent self];
 }
 
+double IOHIDEventGetDoubleValue(IOHIDEventRef event, IOHIDEventField field)
+{
+    return [(__bridge HIDEvent *)event doubleValueForField:field];
+}
+
 IOHIDEventRef _IOHIDEventCreate(CFAllocatorRef allocator,
                                 CFIndex dataSize,
                                 IOHIDEventType type,
