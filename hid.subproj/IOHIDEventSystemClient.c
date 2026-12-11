@@ -2,8 +2,11 @@
 
 #include <IOKit/hid/IOHIDEventSystemClient.h>
 #include <IOKit/hid/IOHIDEventSystemClientPrivate.h>
+#include <IOKit/hid/IOHIDEventPrivate.h>
+#include <IOKit/hid/IOHIDDevicePrivate.h>
 #include <IOKit/hid/IOHIDManager.h>
 #include <IOKit/hid/IOHIDServiceClientPrivate.h>
+#include <IOKit/hid/IOHIDUsageTables.h>
 #include <CoreFoundation/CFRuntime.h>
 #include <os/lock.h>
 #include <pthread.h>
@@ -20,7 +23,14 @@ typedef struct {
 } __IOHIDServiceCallback;
 
 typedef struct {
+	IOHIDEventCallback callback;
+	void *target;
+	void *refcon;
+} __IOHIDEventCallback;
+
+typedef struct {
 	__IOHIDServiceCallback match;
+	__IOHIDEventCallback event;
 	dispatch_queue_t queue;
 	atomic_uint refCount;
 	atomic_bool cancelled;
@@ -32,6 +42,7 @@ typedef struct __IOHIDEventSystemClient {
 	IOHIDManagerRef manager;
 	dispatch_queue_t queue;
 	__IOHIDServiceCallback match;
+	__IOHIDEventCallback event;
 	__IOHIDServiceDelivery *delivery;
 	bool cancelled;
 } __IOHIDEventSystemClient;
@@ -142,6 +153,41 @@ static void __IOHIDEventSystemClientDeviceMatched(void *context, IOReturn result
 	});
 }
 
+static void __IOHIDEventSystemClientInputValue(void *context, IOReturn result, void *sender, IOHIDValueRef value) {
+	__IOHIDServiceDelivery *delivery = context;
+	if (result != kIOReturnSuccess || !sender || !value || atomic_load(&delivery->cancelled))
+		return;
+
+	IOHIDElementRef element = IOHIDValueGetElement(value);
+	if (!element || !IOHIDElementIsRelative(element))
+		return;
+
+	uint32_t page = IOHIDElementGetUsagePage(element);
+	uint32_t usage = IOHIDElementGetUsage(element);
+	bool vertical = page == kHIDPage_GenericDesktop && usage == kHIDUsage_GD_Wheel;
+	bool horizontal = page == kHIDPage_Consumer && usage == kHIDUsage_Csmr_ACPan;
+	if (!vertical && !horizontal)
+		return;
+
+	IOHIDFloat delta = IOHIDValueGetIntegerValue(value);
+	if (delta == 0)
+		return;
+
+	IOHIDDeviceRef device = (IOHIDDeviceRef)sender;
+	IOHIDServiceClientRef service = _IOHIDServiceClientCreateWithDevice(device);
+	if (!service)
+		return;
+
+	IOHIDEventRef event = IOHIDEventCreateScrollEvent(kCFAllocatorDefault,
+		IOHIDValueGetTimeStamp(value), horizontal ? delta : 0, vertical ? delta : 0, 0, 0);
+	if (event) {
+		_IOHIDEventSetSenderID(event, IOHIDDeviceGetRegistryEntryID(device));
+		delivery->event.callback(delivery->event.target, delivery->event.refcon, service, event);
+		CFRelease(event);
+	}
+	CFRelease(service);
+}
+
 // The manager holds the delivery context until its queue has drained. This lets
 // a callback cancel or release the event client without retaining it indefinitely.
 static __IOHIDServiceDelivery *__IOHIDEventSystemClientStartManager(IOHIDEventSystemClientRef client, IOHIDManagerRef manager) {
@@ -150,6 +196,7 @@ static __IOHIDServiceDelivery *__IOHIDEventSystemClientStartManager(IOHIDEventSy
 		return NULL;
 
 	delivery->match = client->match;
+	delivery->event = client->event;
 	delivery->queue = dispatch_queue_create_with_target("IOHIDEventSystemClient", DISPATCH_QUEUE_SERIAL, client->queue);
 	if (!delivery->queue) {
 		free(delivery);
@@ -159,10 +206,17 @@ static __IOHIDServiceDelivery *__IOHIDEventSystemClientStartManager(IOHIDEventSy
 	atomic_init(&delivery->cancelled, false);
 	if (delivery->match.callback)
 		IOHIDManagerRegisterDeviceMatchingCallback(manager, __IOHIDEventSystemClientDeviceMatched, delivery);
+	bool deliversEvents = delivery->event.callback != NULL;
+	if (deliversEvents) {
+		IOHIDManagerRegisterInputValueCallback(manager, __IOHIDEventSystemClientInputValue, delivery);
+		IOHIDManagerOpen(manager, kIOHIDOptionsTypeNone);
+	}
 
 	IOHIDManagerSetDispatchQueue(manager, delivery->queue);
 	CFRetain(manager);
 	IOHIDManagerSetCancelHandler(manager, ^{
+		if (deliversEvents)
+			IOHIDManagerClose(manager, kIOHIDOptionsTypeNone);
 		__IOHIDServiceDeliveryRelease(delivery);
 		CFRelease(manager);
 	});
@@ -259,6 +313,13 @@ void IOHIDEventSystemClientRegisterDeviceMatchingCallback(IOHIDEventSystemClient
 	os_unfair_lock_lock(&client->lock);
 	if (!client->delivery && !client->cancelled)
 		client->match = (__IOHIDServiceCallback){ .callback = callback, .target = target, .refcon = refcon };
+	os_unfair_lock_unlock(&client->lock);
+}
+
+void IOHIDEventSystemClientRegisterEventCallback(IOHIDEventSystemClientRef client, IOHIDEventCallback callback, void *target, void *refcon) {
+	os_unfair_lock_lock(&client->lock);
+	if (!client->delivery && !client->cancelled)
+		client->event = (__IOHIDEventCallback){ .callback = callback, .target = target, .refcon = refcon };
 	os_unfair_lock_unlock(&client->lock);
 }
 

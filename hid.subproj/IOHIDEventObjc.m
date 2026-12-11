@@ -47,6 +47,11 @@ IOHIDEventSenderID IOHIDEventGetSenderID(IOHIDEventRef event)
     return [(__bridge HIDEvent *)event eventSenderID];
 }
 
+void _IOHIDEventSetSenderID(IOHIDEventRef event, IOHIDEventSenderID senderID)
+{
+    [(__bridge HIDEvent *)event setEventSenderID:senderID];
+}
+
 IOHIDEventRef IOHIDEventCreateScrollEvent(CFAllocatorRef allocator, uint64_t timestamp,
     IOHIDFloat x, IOHIDFloat y, IOHIDFloat z, IOOptionBits options)
 {

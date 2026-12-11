@@ -17,6 +17,8 @@ IOHIDEventRef _IOHIDEventCreate(CFAllocatorRef allocator,
                                 uint64_t timeStamp,
                                 IOOptionBits options);
 
+void _IOHIDEventSetSenderID(IOHIDEventRef event, IOHIDEventSenderID senderID);
+
 CF_EXPORT
 Boolean _IOHIDEventEqual(CFTypeRef cf1, CFTypeRef cf2);
 

@@ -97,6 +97,11 @@ static IOFixed scrollAxisToFixed(IOHIDFloat value)
     return _event.senderID;
 }
 
+- (void)setEventSenderID:(IOHIDEventSenderID)senderID
+{
+    _event.senderID = senderID;
+}
+
 - (void)setScrollX:(IOHIDFloat)x y:(IOHIDFloat)y z:(IOHIDFloat)z
 {
     IOHIDScrollEventData *data = (IOHIDScrollEventData *)_event.eventData;
