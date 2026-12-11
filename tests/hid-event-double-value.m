@@ -26,9 +26,11 @@
 int main(void)
 {
     @autoreleasepool {
+        const IOOptionBits flags = (IOOptionBits)kIOHIDEventPhaseChanged <<
+            kIOHIDEventEventOptionPhaseShift;
         ScrollEventFixture *scroll = [[ScrollEventFixture alloc]
             initWithSize:sizeof(__IOHIDScrollEventData) type:kIOHIDEventTypeScroll
-            timestamp:0 options:0];
+            timestamp:0 options:flags];
         HIDEvent *shortEvent = [[HIDEvent alloc] initWithSize:sizeof(IOHIDEventData)
             type:kIOHIDEventTypeScroll timestamp:0 options:0];
         if (!scroll || !shortEvent)
@@ -42,7 +44,10 @@ int main(void)
             IOHIDEventGetDoubleValue(event, kIOHIDEventFieldScrollZ) == 0.125 &&
             IOHIDEventGetFloatValue(event, kIOHIDEventFieldScrollY) == -2.5 &&
             IOHIDEventGetDoubleValue(event, kIOHIDEventFieldTranslationX) == 0.0 &&
-            IOHIDEventGetDoubleValue(shortRef, kIOHIDEventFieldScrollX) == 0.0;
+            IOHIDEventGetDoubleValue(shortRef, kIOHIDEventFieldScrollX) == 0.0 &&
+            IOHIDEventGetEventFlags(event) == flags &&
+            IOHIDEventGetPhase(event) == kIOHIDEventPhaseChanged &&
+            IOHIDEventGetPhase(shortRef) == kIOHIDEventPhaseUndefined;
         [shortEvent release];
         [scroll release];
 

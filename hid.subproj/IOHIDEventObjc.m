@@ -19,6 +19,17 @@ double IOHIDEventGetDoubleValue(IOHIDEventRef event, IOHIDEventField field)
     return [(__bridge HIDEvent *)event doubleValueForField:field];
 }
 
+IOOptionBits IOHIDEventGetEventFlags(IOHIDEventRef event)
+{
+    return [(__bridge HIDEvent *)event eventFlags];
+}
+
+IOHIDEventPhaseBits IOHIDEventGetPhase(IOHIDEventRef event)
+{
+    return (IOHIDEventGetEventFlags(event) >> kIOHIDEventEventOptionPhaseShift) &
+        kIOHIDEventEventPhaseMask;
+}
+
 IOHIDEventRef _IOHIDEventCreate(CFAllocatorRef allocator,
                                 CFIndex dataSize,
                                 IOHIDEventType type,
