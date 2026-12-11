@@ -7,6 +7,8 @@
 
 #import <CoreFoundation/CoreFoundation.h>
 #import <IOKit/hid/IOHIDEvent.h>
+#import <IOKit/hid/IOHIDEventData.h>
+#import <IOKit/hid/IOHIDEventPrivate.h>
 #import "HIDEventBasePrivate.h"
 
 CFTypeID IOHIDEventGetTypeID(void)
@@ -28,6 +30,30 @@ IOHIDEventPhaseBits IOHIDEventGetPhase(IOHIDEventRef event)
 {
     return (IOHIDEventGetEventFlags(event) >> kIOHIDEventEventOptionPhaseShift) &
         kIOHIDEventEventPhaseMask;
+}
+
+IOHIDEventType IOHIDEventGetType(IOHIDEventRef event)
+{
+    return [(__bridge HIDEvent *)event eventType];
+}
+
+uint64_t IOHIDEventGetTimeStamp(IOHIDEventRef event)
+{
+    return [(__bridge HIDEvent *)event eventTimeStamp];
+}
+
+IOHIDEventSenderID IOHIDEventGetSenderID(IOHIDEventRef event)
+{
+    return [(__bridge HIDEvent *)event eventSenderID];
+}
+
+IOHIDEventRef IOHIDEventCreateScrollEvent(CFAllocatorRef allocator, uint64_t timestamp,
+    IOHIDFloat x, IOHIDFloat y, IOHIDFloat z, IOOptionBits options)
+{
+    IOHIDEventRef event = _IOHIDEventCreate(allocator, sizeof(__IOHIDScrollEventData),
+        kIOHIDEventTypeScroll, timestamp, options);
+    [(__bridge HIDEvent *)event setScrollX:x y:y z:z];
+    return event;
 }
 
 IOHIDEventRef _IOHIDEventCreate(CFAllocatorRef allocator,

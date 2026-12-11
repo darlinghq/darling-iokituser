@@ -18,6 +18,10 @@
                               options:(uint32_t)options;
 - (double)doubleValueForField:(IOHIDEventField)field;
 - (IOOptionBits)eventFlags;
+- (IOHIDEventType)eventType;
+- (uint64_t)eventTimeStamp;
+- (IOHIDEventSenderID)eventSenderID;
+- (void)setScrollX:(IOHIDFloat)x y:(IOHIDFloat)y z:(IOHIDFloat)z;
 
 @end
 
