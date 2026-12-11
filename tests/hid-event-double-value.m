@@ -9,6 +9,10 @@
 #import "../hid.subproj/HIDEventBasePrivate.h"
 #include <stdio.h>
 
+_Static_assert(__builtin_types_compatible_p(__typeof__(&IOHIDEventGetFloatValue),
+    IOHIDFloat (*)(IOHIDEventRef, IOHIDEventField)),
+    "IOHIDEventGetFloatValue must use the platform's IOHIDFloat ABI");
+
 @interface ScrollEventFixture : HIDEvent
 - (void)setTestAxes;
 @end
