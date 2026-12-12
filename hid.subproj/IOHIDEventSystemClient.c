@@ -40,7 +40,7 @@ typedef struct {
 	__IOHIDEventCallbacks *callbacks;
 	dispatch_queue_t queue;
 	CFRunLoopRef runLoop;
-	CFStringRef mode;
+	CFMutableSetRef modes;
 	CFRunLoopSourceRef source;
 	os_unfair_lock pendingLock;
 	CFMutableArrayRef pending;
@@ -74,8 +74,8 @@ static void __IOHIDServiceDeliveryRelease(__IOHIDServiceDelivery *delivery) {
 		__IOHIDEventCallbacksRelease(delivery->callbacks);
 		if (delivery->runLoop)
 			CFRelease(delivery->runLoop);
-		if (delivery->mode)
-			CFRelease(delivery->mode);
+		if (delivery->modes)
+			CFRelease(delivery->modes);
 		dispatch_release(delivery->queue);
 		free(delivery);
 	}
@@ -343,10 +343,15 @@ static void __IOHIDEventSystemClientInputValue(void *context, IOReturn result, v
 	CFRelease(entries);
 }
 
+static void __IOHIDServiceDeliveryAddMode(const void *value, void *info) {
+	__IOHIDServiceDelivery *delivery = info;
+	CFRunLoopAddSource(delivery->runLoop, delivery->source, (CFStringRef)value);
+}
+
 // The manager holds the delivery context until its queue has drained. This lets
 // a callback cancel or release the event client without retaining it indefinitely.
 static __IOHIDServiceDelivery *__IOHIDEventSystemClientStartManager(IOHIDEventSystemClientRef client,
-		IOHIDManagerRef manager, CFRunLoopRef runLoop, CFStringRef mode) {
+		IOHIDManagerRef manager, CFRunLoopRef runLoop, CFSetRef modes) {
 	__IOHIDServiceDelivery *delivery = calloc(1, sizeof(*delivery));
 	if (!delivery)
 		return NULL;
@@ -364,7 +369,11 @@ static __IOHIDServiceDelivery *__IOHIDEventSystemClientStartManager(IOHIDEventSy
 	delivery->pendingLock = OS_UNFAIR_LOCK_INIT;
 	if (runLoop) {
 		delivery->runLoop = CFRetain(runLoop);
-		delivery->mode = CFRetain(mode);
+		delivery->modes = CFSetCreateMutableCopy(kCFAllocatorDefault, 0, modes);
+		if (!delivery->modes) {
+			__IOHIDServiceDeliveryRelease(delivery);
+			return NULL;
+		}
 		CFRunLoopSourceContext context = {
 			.info = delivery,
 			.retain = __IOHIDServiceDeliverySourceRetain,
@@ -376,7 +385,7 @@ static __IOHIDServiceDelivery *__IOHIDEventSystemClientStartManager(IOHIDEventSy
 			__IOHIDServiceDeliveryRelease(delivery);
 			return NULL;
 		}
-		CFRunLoopAddSource(runLoop, delivery->source, mode);
+		CFSetApplyFunction(delivery->modes, __IOHIDServiceDeliveryAddMode, delivery);
 	}
 	if (delivery->match.callback)
 		IOHIDManagerRegisterDeviceMatchingCallback(manager, __IOHIDEventSystemClientDeviceMatched, delivery);
@@ -476,7 +485,7 @@ void IOHIDEventSystemClientSetMatchingMultiple(IOHIDEventSystemClientRef client,
 		if (replacement) {
 			__IOHIDServiceDelivery *previousDelivery = client->delivery;
 			__IOHIDServiceDelivery *replacementDelivery = __IOHIDEventSystemClientStartManager(client, replacement,
-				previousDelivery->runLoop, previousDelivery->mode);
+				previousDelivery->runLoop, previousDelivery->modes);
 			if (replacementDelivery) {
 				IOHIDManagerRef previous = client->manager;
 				atomic_store(&previousDelivery->cancelled, true);
@@ -625,11 +634,21 @@ void IOHIDEventSystemClientScheduleWithRunLoop(IOHIDEventSystemClientRef client,
 		return;
 
 	os_unfair_lock_lock(&client->lock);
-	if (!client->queue && !client->delivery && !client->cancelled) {
+	__IOHIDServiceDelivery *delivery = client->delivery;
+	if (delivery && delivery->runLoop == runLoop && !CFSetContainsValue(delivery->modes, mode)) {
+		CFSetAddValue(delivery->modes, mode);
+		__IOHIDServiceDeliveryAddMode(mode, delivery);
+	} else if (!client->queue && !delivery && !client->cancelled) {
 		if (!client->manager)
 			client->manager = __IOHIDEventSystemClientCreateManager(CFGetAllocator(client), client->matching);
-		if (client->manager)
-			client->delivery = __IOHIDEventSystemClientStartManager(client, client->manager, runLoop, mode);
+		if (client->manager) {
+			const void *value = mode;
+			CFSetRef modes = CFSetCreate(kCFAllocatorDefault, &value, 1, &kCFTypeSetCallBacks);
+			if (modes) {
+				client->delivery = __IOHIDEventSystemClientStartManager(client, client->manager, runLoop, modes);
+				CFRelease(modes);
+			}
+		}
 	}
 	os_unfair_lock_unlock(&client->lock);
 }
@@ -640,7 +659,15 @@ void IOHIDEventSystemClientUnscheduleWithRunLoop(IOHIDEventSystemClientRef clien
 
 	os_unfair_lock_lock(&client->lock);
 	__IOHIDServiceDelivery *delivery = client->delivery;
-	if (!delivery || delivery->runLoop != runLoop || !CFEqual(delivery->mode, mode)) {
+	if (!delivery || delivery->runLoop != runLoop || !CFSetContainsValue(delivery->modes, mode)) {
+		os_unfair_lock_unlock(&client->lock);
+		return;
+	}
+	if (CFSetGetCount(delivery->modes) > 1) {
+		CFRunLoopRemoveSource(runLoop, delivery->source, mode);
+		CFSetRemoveValue(delivery->modes, mode);
+		// Common modes and explicitly scheduled modes can overlap in CFRunLoop.
+		CFSetApplyFunction(delivery->modes, __IOHIDServiceDeliveryAddMode, delivery);
 		os_unfair_lock_unlock(&client->lock);
 		return;
 	}

@@ -109,21 +109,52 @@ int main(void)
     bool passed = observer.matches == 0 && runUntil(observer.mode, &observer.matches, 1) &&
         postWheel(feed, 3) && runUntil(observer.mode, &observer.events, 1) && observer.lastDelta == 3;
 
-    IOHIDEventSystemClientUnscheduleWithRunLoop(client, observer.loop, observer.mode);
+    CFStringRef firstMode = observer.mode;
+    CFStringRef alternateMode = CFSTR("DarlingHIDRunLoopAlternateTest");
+    IOHIDEventSystemClientScheduleWithRunLoop(client, observer.loop, alternateMode);
+    IOHIDEventSystemClientScheduleWithRunLoop(client, observer.loop, alternateMode);
+    match = IORegistryEntryIDMatching(id);
+    if (!match)
+        return 1;
+    IOHIDEventSystemClientSetMatching(client, match);
+    CFRelease(match);
+
+    observer.mode = alternateMode;
+    passed &= runUntil(alternateMode, &observer.matches, 2) &&
+        postWheel(feed, 5) && runUntil(alternateMode, &observer.events, 2) && observer.lastDelta == 5;
+    CFRunLoopRunInMode(firstMode, 0.02, false);
+    passed &= observer.events == 2;
+
+    IOHIDEventSystemClientUnscheduleWithRunLoop(client, observer.loop, alternateMode);
+    passed &= CFRunLoopRunInMode(alternateMode, 0.02, false) == kCFRunLoopRunFinished;
+    observer.mode = firstMode;
+    passed &= postWheel(feed, 6) && runUntil(firstMode, &observer.events, 3) && observer.lastDelta == 6;
+
+    IOHIDEventSystemClientUnscheduleWithRunLoop(client, observer.loop, firstMode);
     passed &= postWheel(feed, 7);
-    CFRunLoopRunInMode(observer.mode, 0.05, false);
-    passed &= observer.events == 1;
+    passed &= CFRunLoopRunInMode(firstMode, 0.05, false) == kCFRunLoopRunFinished && observer.events == 3;
 
     observer.mode = CFSTR("DarlingHIDRunLoopRescheduleTest");
     IOHIDEventSystemClientScheduleWithRunLoop(client, observer.loop, observer.mode);
-    passed &= runUntil(observer.mode, &observer.matches, 2) &&
-        postWheel(feed, -2) && runUntil(observer.mode, &observer.events, 2) && observer.lastDelta == -2;
+    passed &= runUntil(observer.mode, &observer.matches, 3) &&
+        postWheel(feed, -2) && runUntil(observer.mode, &observer.events, 4) && observer.lastDelta == -2;
+    CFRunLoopAddCommonMode(observer.loop, observer.mode);
+    IOHIDEventSystemClientScheduleWithRunLoop(client, observer.loop, kCFRunLoopCommonModes);
+    IOHIDEventSystemClientUnscheduleWithRunLoop(client, observer.loop, observer.mode);
+    passed &= postWheel(feed, 8) &&
+        runUntil(observer.mode, &observer.events, 5) && observer.lastDelta == 8;
+
+    IOHIDEventSystemClientScheduleWithRunLoop(client, observer.loop, observer.mode);
+    IOHIDEventSystemClientUnscheduleWithRunLoop(client, observer.loop, kCFRunLoopCommonModes);
+    passed &= postWheel(feed, 9) &&
+        runUntil(observer.mode, &observer.events, 6) && observer.lastDelta == 9;
+
     IOHIDEventSystemClientCancel(client);
     CFRelease(client);
     IOServiceClose(feed);
 
     if (passed && observer.correctRunLoop) {
-        puts("PASS: HID run-loop matching, wheel events and rescheduling");
+        puts("PASS: HID run-loop matching, wheel events and multiple modes");
         return 0;
     }
     fprintf(stderr, "FAIL: matches=%ld events=%ld delta=%d correct mode=%d\n",

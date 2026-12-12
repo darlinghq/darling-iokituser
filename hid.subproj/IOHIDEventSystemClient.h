@@ -49,7 +49,7 @@ void IOHIDEventSystemClientSetDispatchQueue(IOHIDEventSystemClientRef client, di
 // Schedule sets the queue and activates the client in one operation.
 void IOHIDEventSystemClientScheduleWithDispatchQueue(IOHIDEventSystemClientRef client, dispatch_queue_t queue);
 
-// Deliver callbacks on the specified run loop and mode.
+// Deliver callbacks on the specified run loop. A client can use multiple modes on that loop.
 void IOHIDEventSystemClientScheduleWithRunLoop(IOHIDEventSystemClientRef client, CFRunLoopRef runLoop, CFStringRef mode);
 void IOHIDEventSystemClientUnscheduleWithRunLoop(IOHIDEventSystemClientRef client, CFRunLoopRef runLoop, CFStringRef mode);
 
