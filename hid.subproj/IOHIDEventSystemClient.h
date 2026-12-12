@@ -8,6 +8,7 @@
 #include <IOKit/hidsystem/IOHIDEventSystemClient.h>
 #include <IOKit/hidsystem/IOHIDServiceClient.h>
 #include <IOKit/hid/IOHIDServiceClient.h>
+#include <IOKit/hid/IOHIDEvent.h>
 #include <dispatch/dispatch.h>
 
 // i'm actually not sure what kind of type this is
@@ -31,6 +32,8 @@ IOHIDServiceClientRef IOHIDEventSystemClientCopyServiceForRegistryID(IOHIDEventS
 
 void IOHIDEventSystemClientRegisterDeviceMatchingCallback(IOHIDEventSystemClientRef client,
 	IOHIDServiceClientCallback callback, void *target, void *refcon);
+void IOHIDEventSystemClientRegisterEventCallback(IOHIDEventSystemClientRef client,
+	IOHIDEventCallback callback, void *target, void *refcon);
 
 // The queue the client's callbacks run on, set before the client is activated.
 void IOHIDEventSystemClientSetDispatchQueue(IOHIDEventSystemClientRef client, dispatch_queue_t queue);

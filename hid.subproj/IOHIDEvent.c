@@ -59,13 +59,8 @@ CFIndex IOHIDEventGetIntegerValue(IOHIDEventRef event, IOHIDEventField field) {
 	return 0;
 };
 
-double IOHIDEventGetFloatValue(IOHIDEventRef event, IOHIDEventField field) {
-	return 0.0;
-};
-
-IOHIDEventType IOHIDEventGetType(IOHIDEventRef event) {
-	DARLING_STUB_LOG;
-	return kIOHIDEventTypeNULL;
+IOHIDFloat IOHIDEventGetFloatValue(IOHIDEventRef event, IOHIDEventField field) {
+	return (IOHIDFloat)IOHIDEventGetDoubleValue(event, field);
 };
 
 void IOHIDEventGetVendorDefinedData(IOHIDEventRef event, uint8_t** data, CFIndex* data_length) {
@@ -74,16 +69,6 @@ void IOHIDEventGetVendorDefinedData(IOHIDEventRef event, uint8_t** data, CFIndex
 		*data = NULL;
 	if (data_length)
 		*data_length = 0;
-};
-
-// No event can be created yet (the functions that create one return NULL), so these accessors are
-// never given an event and report nothing.
-uint64_t IOHIDEventGetTimeStamp(IOHIDEventRef event) {
-	return 0;
-};
-
-IOHIDEventSenderID IOHIDEventGetSenderID(IOHIDEventRef event) {
-	return 0;
 };
 
 IOHIDEventScrollMomentumBits IOHIDEventGetScrollMomentum(IOHIDEventRef event) {

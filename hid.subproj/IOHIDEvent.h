@@ -35,7 +35,14 @@ CFArrayRef IOHIDEventGetChildren(IOHIDEventRef event);
 
 IOHIDEventType IOHIDEventGetType(IOHIDEventRef event);
 
-double IOHIDEventGetFloatValue(IOHIDEventRef event, IOHIDEventField field);
+IOHIDFloat IOHIDEventGetFloatValue(IOHIDEventRef event, IOHIDEventField field);
+double IOHIDEventGetDoubleValue(IOHIDEventRef event, IOHIDEventField field);
+
+IOHIDEventRef _Nullable IOHIDEventCreateScrollEvent(CFAllocatorRef _Nullable allocator, uint64_t timestamp,
+    IOHIDFloat x, IOHIDFloat y, IOHIDFloat z, IOOptionBits options);
+
+IOOptionBits IOHIDEventGetEventFlags(IOHIDEventRef event);
+IOHIDEventPhaseBits IOHIDEventGetPhase(IOHIDEventRef event);
 
 CFIndex IOHIDEventGetIntegerValue(IOHIDEventRef event, IOHIDEventField field);
 
