@@ -65,6 +65,11 @@
     return value;
 }
 
+- (IOOptionBits)eventFlags
+{
+    return _event.eventData ? _event.eventData->options : 0;
+}
+
 - (void)dealloc
 {
     if (_event.eventData) {
