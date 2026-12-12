@@ -44,3 +44,14 @@ CFTypeRef IOHIDServiceClientCopyProperty(IOHIDServiceClientRef service, CFString
 
     return IORegistryEntryCreateCFProperty(IOHIDDeviceGetService(device), key, kCFAllocatorDefault, 0);
 }
+
+void IOHIDServiceClientRegisterRemovalCallback(IOHIDServiceClientRef service, IOHIDServiceClientCallback callback,
+                                              void *target, void *refcon)
+{
+    [(__bridge HIDServiceClient *)service registerRemovalCallback:callback target:target refcon:refcon];
+}
+
+void _IOHIDServiceClientNotifyRemoval(IOHIDServiceClientRef service)
+{
+    [(__bridge HIDServiceClient *)service notifyRemoval];
+}
