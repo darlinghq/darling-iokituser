@@ -10,6 +10,7 @@
 #import <IOKit/hid/IOHIDEventData.h>
 #import <IOKit/hid/IOHIDLibPrivate.h>
 #import "HIDEventBasePrivate.h"
+#include <math.h>
 
 @implementation HIDEvent
 
@@ -43,6 +44,25 @@
     _event.eventData->options = options;
     
     return self;
+}
+
+- (double)doubleValueForField:(IOHIDEventField)field
+{
+    IOHIDEventData *data = _event.eventData;
+    IOHIDEventType type = IOHIDEventFieldEventType(field);
+    if (!data || data->type != type)
+        return 0.0;
+
+    size_t minimumSize = 0;
+    IOHIDEventGetSize(type, minimumSize);
+    if (!minimumSize || data->size < minimumSize)
+        return 0.0;
+
+    double value = 0.0;
+    switch (type) {
+        IOHIDEventGetDoubleFieldsMacro(data, field);
+    }
+    return value;
 }
 
 - (void)dealloc
