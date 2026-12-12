@@ -24,13 +24,20 @@ typedef struct {
 
 typedef struct {
 	IOHIDEventCallback callback;
+	IOHIDEventFilterCallback filter;
 	void *target;
 	void *refcon;
 } __IOHIDEventCallback;
 
 typedef struct {
+	os_unfair_lock lock;
+	atomic_uint refCount;
+	CFArrayRef entries;
+} __IOHIDEventCallbacks;
+
+typedef struct {
 	__IOHIDServiceCallback match;
-	__IOHIDEventCallback event;
+	__IOHIDEventCallbacks *callbacks;
 	dispatch_queue_t queue;
 	atomic_uint refCount;
 	atomic_bool cancelled;
@@ -42,13 +49,23 @@ typedef struct __IOHIDEventSystemClient {
 	IOHIDManagerRef manager;
 	dispatch_queue_t queue;
 	__IOHIDServiceCallback match;
-	__IOHIDEventCallback event;
+	__IOHIDEventCallbacks *callbacks;
 	__IOHIDServiceDelivery *delivery;
+	IOHIDEventSystemClientType type;
 	bool cancelled;
 } __IOHIDEventSystemClient;
 
+static void __IOHIDEventCallbacksRelease(__IOHIDEventCallbacks *callbacks) {
+	if (callbacks && atomic_fetch_sub(&callbacks->refCount, 1) == 1) {
+		if (callbacks->entries)
+			CFRelease(callbacks->entries);
+		free(callbacks);
+	}
+}
+
 static void __IOHIDServiceDeliveryRelease(__IOHIDServiceDelivery *delivery) {
 	if (atomic_fetch_sub(&delivery->refCount, 1) == 1) {
+		__IOHIDEventCallbacksRelease(delivery->callbacks);
 		dispatch_release(delivery->queue);
 		free(delivery);
 	}
@@ -64,6 +81,7 @@ static void __IOHIDEventSystemClientFinalize(CFTypeRef object) {
 		CFRelease(client->manager);
 	if (client->queue)
 		dispatch_release(client->queue);
+	__IOHIDEventCallbacksRelease(client->callbacks);
 }
 
 static const CFRuntimeClass __IOHIDEventSystemClientClass = {
@@ -153,6 +171,24 @@ static void __IOHIDEventSystemClientDeviceMatched(void *context, IOReturn result
 	});
 }
 
+static void __IOHIDEventSystemClientDeliverEvent(CFArrayRef entries, IOHIDServiceClientRef service, IOHIDEventRef event) {
+	CFIndex count = CFArrayGetCount(entries);
+	for (CFIndex index = 0; index < count; index++) {
+		CFDataRef data = CFArrayGetValueAtIndex(entries, index);
+		__IOHIDEventCallback entry;
+		CFDataGetBytes(data, CFRangeMake(0, sizeof(entry)), (UInt8 *)&entry);
+		if (entry.filter && entry.filter(entry.target, entry.refcon, service, event))
+			return;
+	}
+	for (CFIndex index = 0; index < count; index++) {
+		CFDataRef data = CFArrayGetValueAtIndex(entries, index);
+		__IOHIDEventCallback entry;
+		CFDataGetBytes(data, CFRangeMake(0, sizeof(entry)), (UInt8 *)&entry);
+		if (entry.callback)
+			entry.callback(entry.target, entry.refcon, service, event);
+	}
+}
+
 static void __IOHIDEventSystemClientInputValue(void *context, IOReturn result, void *sender, IOHIDValueRef value) {
 	__IOHIDServiceDelivery *delivery = context;
 	if (result != kIOReturnSuccess || !sender || !value || atomic_load(&delivery->cancelled))
@@ -173,19 +209,31 @@ static void __IOHIDEventSystemClientInputValue(void *context, IOReturn result, v
 	if (delta == 0)
 		return;
 
+	__IOHIDEventCallbacks *callbacks = delivery->callbacks;
+	os_unfair_lock_lock(&callbacks->lock);
+	CFArrayRef entries = callbacks->entries;
+	if (entries)
+		CFRetain(entries);
+	os_unfair_lock_unlock(&callbacks->lock);
+	if (!entries)
+		return;
+
 	IOHIDDeviceRef device = (IOHIDDeviceRef)sender;
 	IOHIDServiceClientRef service = _IOHIDServiceClientCreateWithDevice(device);
-	if (!service)
+	if (!service) {
+		CFRelease(entries);
 		return;
+	}
 
 	IOHIDEventRef event = IOHIDEventCreateScrollEvent(kCFAllocatorDefault,
 		IOHIDValueGetTimeStamp(value), horizontal ? delta : 0, vertical ? delta : 0, 0, 0);
 	if (event) {
 		_IOHIDEventSetSenderID(event, IOHIDDeviceGetRegistryEntryID(device));
-		delivery->event.callback(delivery->event.target, delivery->event.refcon, service, event);
+		__IOHIDEventSystemClientDeliverEvent(entries, service, event);
 		CFRelease(event);
 	}
 	CFRelease(service);
+	CFRelease(entries);
 }
 
 // The manager holds the delivery context until its queue has drained. This lets
@@ -196,7 +244,6 @@ static __IOHIDServiceDelivery *__IOHIDEventSystemClientStartManager(IOHIDEventSy
 		return NULL;
 
 	delivery->match = client->match;
-	delivery->event = client->event;
 	delivery->queue = dispatch_queue_create_with_target("IOHIDEventSystemClient", DISPATCH_QUEUE_SERIAL, client->queue);
 	if (!delivery->queue) {
 		free(delivery);
@@ -204,9 +251,11 @@ static __IOHIDServiceDelivery *__IOHIDEventSystemClientStartManager(IOHIDEventSy
 	}
 	atomic_init(&delivery->refCount, 1);
 	atomic_init(&delivery->cancelled, false);
+	delivery->callbacks = client->callbacks;
+	atomic_fetch_add(&delivery->callbacks->refCount, 1);
 	if (delivery->match.callback)
 		IOHIDManagerRegisterDeviceMatchingCallback(manager, __IOHIDEventSystemClientDeviceMatched, delivery);
-	bool deliversEvents = delivery->event.callback != NULL;
+	bool deliversEvents = client->type != kIOHIDEventSystemClientTypeSimple;
 	if (deliversEvents) {
 		IOHIDManagerRegisterInputValueCallback(manager, __IOHIDEventSystemClientInputValue, delivery);
 		IOHIDManagerOpen(manager, kIOHIDOptionsTypeNone);
@@ -246,8 +295,17 @@ CFArrayRef IOHIDEventSystemClientCopyServices(IOHIDEventSystemClientRef client) 
 IOHIDEventSystemClientRef IOHIDEventSystemClientCreateWithType(CFAllocatorRef allocator, IOHIDEventSystemClientType client_type, CFDictionaryRef attrs) {
 	uint32_t size = sizeof(__IOHIDEventSystemClient) - sizeof(CFRuntimeBase);
 	IOHIDEventSystemClientRef client = (IOHIDEventSystemClientRef)_CFRuntimeCreateInstance(allocator, IOHIDEventSystemClientGetTypeID(), size, NULL);
-	if (client)
-		client->lock = OS_UNFAIR_LOCK_INIT;
+	if (!client)
+		return NULL;
+	client->lock = OS_UNFAIR_LOCK_INIT;
+	client->type = client_type;
+	client->callbacks = calloc(1, sizeof(*client->callbacks));
+	if (!client->callbacks) {
+		CFRelease(client);
+		return NULL;
+	}
+	client->callbacks->lock = OS_UNFAIR_LOCK_INIT;
+	atomic_init(&client->callbacks->refCount, 1);
 	return client;
 };
 
@@ -256,7 +314,7 @@ IOHIDEventSystemClientRef IOHIDEventSystemClientCreate(CFAllocatorRef allocator)
 };
 
 IOHIDEventSystemClientRef IOHIDEventSystemClientCreateSimpleClient(CFAllocatorRef allocator) {
-	return IOHIDEventSystemClientCreateWithType(allocator, 0, NULL);
+	return IOHIDEventSystemClientCreateWithType(allocator, kIOHIDEventSystemClientTypeSimple, NULL);
 };
 
 void IOHIDEventSystemClientSetMatching(IOHIDEventSystemClientRef client, CFDictionaryRef matching) {
@@ -316,11 +374,80 @@ void IOHIDEventSystemClientRegisterDeviceMatchingCallback(IOHIDEventSystemClient
 	os_unfair_lock_unlock(&client->lock);
 }
 
+static void __IOHIDEventSystemClientUpdateCallback(IOHIDEventSystemClientRef client, __IOHIDEventCallback entry, bool remove) {
+	if (!entry.callback && !entry.filter)
+		return;
+
+	__IOHIDEventCallbacks *callbacks = client->callbacks;
+	os_unfair_lock_lock(&callbacks->lock);
+	CFArrayRef previous = callbacks->entries;
+	CFIndex count = previous ? CFArrayGetCount(previous) : 0;
+	CFIndex index = 0;
+	for (; index < count; index++) {
+		CFDataRef data = CFArrayGetValueAtIndex(previous, index);
+		__IOHIDEventCallback current;
+		CFDataGetBytes(data, CFRangeMake(0, sizeof(current)), (UInt8 *)&current);
+		if (current.callback == entry.callback && current.filter == entry.filter &&
+		    current.target == entry.target && current.refcon == entry.refcon)
+			break;
+	}
+	if ((remove && index == count) || (!remove && index < count)) {
+		os_unfair_lock_unlock(&callbacks->lock);
+		return;
+	}
+
+	CFMutableArrayRef next = previous
+		? CFArrayCreateMutableCopy(kCFAllocatorDefault, 0, previous)
+		: CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+	if (!next) {
+		os_unfair_lock_unlock(&callbacks->lock);
+		return;
+	}
+
+	if (remove) {
+		CFArrayRemoveValueAtIndex(next, index);
+	} else {
+		CFDataRef data = CFDataCreate(kCFAllocatorDefault, (const UInt8 *)&entry, sizeof(entry));
+		if (!data) {
+			CFRelease(next);
+			os_unfair_lock_unlock(&callbacks->lock);
+			return;
+		}
+		CFArrayAppendValue(next, data);
+		CFRelease(data);
+	}
+	if (CFArrayGetCount(next) == 0) {
+		CFRelease(next);
+		next = NULL;
+	}
+	callbacks->entries = next;
+	os_unfair_lock_unlock(&callbacks->lock);
+	if (previous)
+		CFRelease(previous);
+}
+
 void IOHIDEventSystemClientRegisterEventCallback(IOHIDEventSystemClientRef client, IOHIDEventCallback callback, void *target, void *refcon) {
-	os_unfair_lock_lock(&client->lock);
-	if (!client->delivery && !client->cancelled)
-		client->event = (__IOHIDEventCallback){ .callback = callback, .target = target, .refcon = refcon };
-	os_unfair_lock_unlock(&client->lock);
+	__IOHIDEventSystemClientUpdateCallback(client, (__IOHIDEventCallback){
+		.callback = callback, .target = target, .refcon = refcon,
+	}, false);
+}
+
+void IOHIDEventSystemClientUnregisterEventCallback(IOHIDEventSystemClientRef client, IOHIDEventCallback callback, void *target, void *refcon) {
+	__IOHIDEventSystemClientUpdateCallback(client, (__IOHIDEventCallback){
+		.callback = callback, .target = target, .refcon = refcon,
+	}, true);
+}
+
+void IOHIDEventSystemClientRegisterEventFilterCallback(IOHIDEventSystemClientRef client, IOHIDEventFilterCallback callback, void *target, void *refcon) {
+	__IOHIDEventSystemClientUpdateCallback(client, (__IOHIDEventCallback){
+		.filter = callback, .target = target, .refcon = refcon,
+	}, false);
+}
+
+void IOHIDEventSystemClientUnregisterEventFilterCallback(IOHIDEventSystemClientRef client, IOHIDEventFilterCallback callback, void *target, void *refcon) {
+	__IOHIDEventSystemClientUpdateCallback(client, (__IOHIDEventCallback){
+		.filter = callback, .target = target, .refcon = refcon,
+	}, true);
 }
 
 void IOHIDEventSystemClientSetDispatchQueue(IOHIDEventSystemClientRef client, dispatch_queue_t queue) {

@@ -19,6 +19,7 @@ enum {
 	kIOHIDEventSystemClientTypeMonitor,
 	kIOHIDEventSystemClientTypePassive,
 	kIOHIDEventSystemClientTypeRateControlled,
+	kIOHIDEventSystemClientTypeSimple,
 };
 
 IOHIDEventSystemClientRef IOHIDEventSystemClientCreateWithType(CFAllocatorRef allocator, IOHIDEventSystemClientType client_type, CFDictionaryRef attrs);
@@ -34,6 +35,14 @@ void IOHIDEventSystemClientRegisterDeviceMatchingCallback(IOHIDEventSystemClient
 	IOHIDServiceClientCallback callback, void *target, void *refcon);
 void IOHIDEventSystemClientRegisterEventCallback(IOHIDEventSystemClientRef client,
 	IOHIDEventCallback callback, void *target, void *refcon);
+void IOHIDEventSystemClientUnregisterEventCallback(IOHIDEventSystemClientRef client,
+	IOHIDEventCallback callback, void *target, void *refcon);
+
+typedef boolean_t (*IOHIDEventFilterCallback)(void *target, void *refcon, void *sender, IOHIDEventRef event);
+void IOHIDEventSystemClientRegisterEventFilterCallback(IOHIDEventSystemClientRef client,
+	IOHIDEventFilterCallback callback, void *target, void *refcon);
+void IOHIDEventSystemClientUnregisterEventFilterCallback(IOHIDEventSystemClientRef client,
+	IOHIDEventFilterCallback callback, void *target, void *refcon);
 
 // The queue the client's callbacks run on, set before the client is activated.
 void IOHIDEventSystemClientSetDispatchQueue(IOHIDEventSystemClientRef client, dispatch_queue_t queue);
