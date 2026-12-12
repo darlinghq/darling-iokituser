@@ -22,6 +22,8 @@ IOHIDServiceClientRef _Nullable _IOHIDServiceClientCreatePrivate(CFAllocatorRef 
 CF_EXPORT
 IOHIDServiceClientRef _Nullable _IOHIDServiceClientCreateWithDevice(IOHIDDeviceRef device);
 
+void _IOHIDServiceClientNotifyRemoval(IOHIDServiceClientRef service);
+
 CF_EXPORT
 void _IOHIDServiceClientReleasePrivate(IOHIDServiceClientRef service);
 
