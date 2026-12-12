@@ -12,12 +12,18 @@
 
 #import "HIDServiceClientIvar.h"
 #import <CoreFoundation/CoreFoundation.h>
+#import <IOKit/hid/IOHIDDevice.h>
 #import <objc/NSObject.h>
 
 @interface HIDServiceClient : NSObject {
 @protected
     HIDServiceClientStruct _client;
+    IOHIDDeviceRef _device;
 }
+
+- (instancetype)initWithDevice:(IOHIDDeviceRef)device;
+- (CFTypeRef)registryID;
+- (IOHIDDeviceRef)device;
 
 @end
 
