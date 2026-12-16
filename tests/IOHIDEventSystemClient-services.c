@@ -6,11 +6,34 @@
 #include <IOKit/IOKitLib.h>
 #include <IOKit/hid/IOHIDEventSystemClient.h>
 #include <stdbool.h>
+#include <stdatomic.h>
 #include <stdio.h>
+
+static char queueKey;
+
+struct MatchResult {
+    dispatch_semaphore_t received;
+    int64_t expectedID;
+    atomic_bool valid;
+};
+
+static void serviceMatched(void *target, void *refcon, IOHIDServiceClientRef service)
+{
+    struct MatchResult *result = target;
+    CFTypeRef number = IOHIDServiceClientGetRegistryID(service);
+    int64_t value;
+    if (dispatch_get_specific(&queueKey) == &queueKey && number &&
+        CFNumberGetValue((CFNumberRef)number, kCFNumberSInt64Type, &value) &&
+        value == result->expectedID) {
+        atomic_store(&result->valid, true);
+    }
+    dispatch_semaphore_signal(result->received);
+}
 
 int main(void)
 {
-    IOHIDEventSystemClientRef client = IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault);
+    IOHIDEventSystemClientRef client = IOHIDEventSystemClientCreateWithType(kCFAllocatorDefault,
+        kIOHIDEventSystemClientTypeMonitor, NULL);
     if (!client)
         return 1;
 
@@ -37,6 +60,21 @@ int main(void)
     if (!found || CFGetTypeID(found) != IOHIDServiceClientGetTypeID())
         return 1;
 
+    CFMutableDictionaryRef oneService = IORegistryEntryIDMatching((uint64_t)registryID);
+    if (!oneService)
+        return 1;
+    IOHIDEventSystemClientSetMatching(client, oneService);
+    CFRelease(oneService);
+
+    dispatch_queue_t queue = dispatch_queue_create("hid-event-client-test", DISPATCH_QUEUE_SERIAL);
+    struct MatchResult result = { .received = dispatch_semaphore_create(0), .expectedID = registryID };
+    atomic_init(&result.valid, false);
+    dispatch_queue_set_specific(queue, &queueKey, &queueKey, NULL);
+    IOHIDEventSystemClientRegisterDeviceMatchingCallback(client, serviceMatched, &result, NULL);
+    IOHIDEventSystemClientScheduleWithDispatchQueue(client, queue);
+    bool matched = dispatch_semaphore_wait(result.received, dispatch_time(DISPATCH_TIME_NOW,
+        5 * NSEC_PER_SEC)) == 0 && atomic_load(&result.valid);
+
     CFArrayRef matching = CFArrayCreate(kCFAllocatorDefault, NULL, 0, &kCFTypeArrayCallBacks);
     IOHIDEventSystemClientSetMatchingMultiple(client, matching);
     CFRelease(matching);
@@ -47,6 +85,10 @@ int main(void)
         CFRelease(excluded);
     if (services)
         CFRelease(services);
+    IOHIDEventSystemClientCancel(client);
+    dispatch_sync(queue, ^{});
+    dispatch_release(result.received);
+    dispatch_release(queue);
     CFRelease(client);
 
     // Holding a service reference keeps its identity alive after releasing the client.
@@ -55,7 +97,11 @@ int main(void)
         kCFNumberSInt64Type, &retainedID) && retainedID == registryID;
     CFRelease(found);
 
-    puts(empty && usable ? "PASS: HID service matching and registry identity" :
-        "FAIL: HID service matching or registry identity");
-    return empty && usable ? 0 : 1;
+    if (!matched)
+        fputs("FAIL: no matching service callback on the requested queue\n", stderr);
+    if (!empty || !usable)
+        fputs("FAIL: HID service matching or registry identity\n", stderr);
+    if (matched && empty && usable)
+        puts("PASS: HID service dispatch, matching and registry identity");
+    return matched && empty && usable ? 0 : 1;
 }

@@ -7,6 +7,8 @@
 
 #include <IOKit/hidsystem/IOHIDEventSystemClient.h>
 #include <IOKit/hidsystem/IOHIDServiceClient.h>
+#include <IOKit/hid/IOHIDServiceClient.h>
+#include <IOKit/hid/IOHIDEvent.h>
 #include <dispatch/dispatch.h>
 
 // i'm actually not sure what kind of type this is
@@ -17,6 +19,7 @@ enum {
 	kIOHIDEventSystemClientTypeMonitor,
 	kIOHIDEventSystemClientTypePassive,
 	kIOHIDEventSystemClientTypeRateControlled,
+	kIOHIDEventSystemClientTypeSimple,
 };
 
 IOHIDEventSystemClientRef IOHIDEventSystemClientCreateWithType(CFAllocatorRef allocator, IOHIDEventSystemClientType client_type, CFDictionaryRef attrs);
@@ -28,9 +31,28 @@ void IOHIDEventSystemClientSetMatchingMultiple(IOHIDEventSystemClientRef client,
 
 IOHIDServiceClientRef IOHIDEventSystemClientCopyServiceForRegistryID(IOHIDEventSystemClientRef client, uint64_t id);
 
+void IOHIDEventSystemClientRegisterDeviceMatchingCallback(IOHIDEventSystemClientRef client,
+	IOHIDServiceClientCallback callback, void *target, void *refcon);
+void IOHIDEventSystemClientRegisterEventCallback(IOHIDEventSystemClientRef client,
+	IOHIDEventCallback callback, void *target, void *refcon);
+void IOHIDEventSystemClientUnregisterEventCallback(IOHIDEventSystemClientRef client,
+	IOHIDEventCallback callback, void *target, void *refcon);
+
+typedef boolean_t (*IOHIDEventFilterCallback)(void *target, void *refcon, void *sender, IOHIDEventRef event);
+void IOHIDEventSystemClientRegisterEventFilterCallback(IOHIDEventSystemClientRef client,
+	IOHIDEventFilterCallback callback, void *target, void *refcon);
+void IOHIDEventSystemClientUnregisterEventFilterCallback(IOHIDEventSystemClientRef client,
+	IOHIDEventFilterCallback callback, void *target, void *refcon);
+
 // The queue the client's callbacks run on, set before the client is activated.
 void IOHIDEventSystemClientSetDispatchQueue(IOHIDEventSystemClientRef client, dispatch_queue_t queue);
-// Starts and stops the delivery of the client's callbacks.
+// Schedule sets the queue and activates the client in one operation.
+void IOHIDEventSystemClientScheduleWithDispatchQueue(IOHIDEventSystemClientRef client, dispatch_queue_t queue);
+
+// Deliver callbacks on the specified run loop. A client can use multiple modes on that loop.
+void IOHIDEventSystemClientScheduleWithRunLoop(IOHIDEventSystemClientRef client, CFRunLoopRef runLoop, CFStringRef mode);
+void IOHIDEventSystemClientUnscheduleWithRunLoop(IOHIDEventSystemClientRef client, CFRunLoopRef runLoop, CFStringRef mode);
+
 void IOHIDEventSystemClientActivate(IOHIDEventSystemClientRef client);
 void IOHIDEventSystemClientCancel(IOHIDEventSystemClientRef client);
 
