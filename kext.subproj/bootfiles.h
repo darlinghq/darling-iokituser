@@ -151,6 +151,40 @@
  */
 #define kRecoveryBootModeSystemPasscodeLocked "system-passcode-locked"
 
+/* Regenerate local policy flow
+   Set by: patchd
+   Cleared by: Boot Recovery Assistant in the Recovery OS
+ 
+   Used by the software update mechanism to trigger regenerating the local
+   policy for the currently selected boot volume when necessary (e.g. when
+   crossing the paired recovery boundary on a reduced/permissive mode OS).
+ */
+#define kRecoveryBootModeRegenerateLocalPolicy "regenerate-local-policy"
+
+/* Obliteration and EACS flow
+   Set by: Mobile Obliteration
+   Cleared by: InstallDVDSpringboard
+
+   Used by mobile obliteration to boot to recovery to then trigger KRA
+ */
+#define kRecoveryBootModeObliteration "obliteration"
+
+/* Launches the Device Recovery Assistant app in the recoveryOS
+   Set by: iBoot, launchd, and panicmedic
+   Cleared by: InstallDVDSpringboard
+
+   Used to boot to device recovery
+ */
+#define kRecoveryBootModeDeviceRecovery "device-recovery"
+
+/* Ignition failure flow
+   Set by: libignition
+   Cleared by: Boot Recovery Assistant
+
+   Used by libigition to trigger handling ignition failures
+*/
+#define kRecoveryBootModeIgnitionFailure "ignition-failure"
+
 /* The kernel */
 #define kDefaultKernelPath  "/System/Library/Kernels/kernel"
 //#define kDefaultKernel      "/mach_kernel"

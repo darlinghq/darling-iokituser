@@ -95,6 +95,11 @@ set(iokit_sources
 	graphics.subproj/IOAccelSurfaceControl.c
 	graphics.subproj/IODisplayLib.c
 	graphics.subproj/IOGraphicsLib.c
+	# The rest of Apple's newer IOKitLib is not built here, because Apple does not publish the
+	# headers it needs: IOCircularDataQueue.c includes <IOKit/IOCircularDataQueueImplementation.h>
+	# and display_port.subproj/{IODPPort,IODPHDMIController}.c include <IOKit/display_port/…> and
+	# the private IOAVLib{Private,Util}.h. None of those exist in the published IOKitUser tree or
+	# anywhere else in Darling, and Apple's own open-source build cannot compile them either.
 	hid.subproj/HIDConnectionBase.m
 	hid.subproj/HIDDeviceBase.m
 	hid.subproj/HIDElementBase.m
@@ -111,12 +116,14 @@ set(iokit_sources
 	hid.subproj/IOHIDElementObjc.m
 	hid.subproj/IOHIDEvent.c
 	hid.subproj/IOHIDEventObjc.m
+	hid.subproj/IOHIDEventLegacySupport.c
 	hid.subproj/IOHIDEventQueue.c
 	hid.subproj/IOHIDEventServer.c
 	hid.subproj/IOHIDEventSystem.c
 	hid.subproj/IOHIDEventSystemClient.c
 	hid.subproj/IOHIDEventSystemConnection.c
 	hid.subproj/IOHIDEventSystemPrivate.c
+	hid.subproj/IOHIDHelpersPrivate.c
 	hid.subproj/IOHIDLibPrivate.c
 	hid.subproj/IOHIDManager.c
 	hid.subproj/IOHIDNotification.c

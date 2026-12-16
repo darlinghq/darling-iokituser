@@ -55,6 +55,7 @@
 
 #include <IOKit/IOBSD.h>
 #include <IOKit/IOKitLib.h>
+#include <IOKit/IOKitKeys.h>
 #include <IOKit/IOKitServer.h>
 
 #include <IOKit/IOCFSerialize.h>
@@ -72,7 +73,7 @@ typedef struct OSNotificationHeader64 NotificationHeader;
 
 // XXX gvdl: Need to conditionalise this for LP64
 #define mig_external __private_extern__
-#include <iokitmig64.h>
+#include "iokitmig64.h"
 #undef mig_external
 
 #else
@@ -92,7 +93,7 @@ typedef struct OSNotificationHeader64 NotificationHeader;
 #   endif
 
 typedef struct OSNotificationHeader NotificationHeader;
-#include <iokitmig32.h>
+#include "iokitmig32.h"
 
 #endif
 
@@ -118,15 +119,19 @@ gIOKitLibServerVersion;
 CFOptionFlags
 gIOKitLibSerializeOptions = kIOCFSerializeToBinary;
 
-
 /*
  * Ports
  */
 
 extern 	mach_port_t 	mach_task_self();
 const 	mach_port_t 	kIOMasterPortDefault = MACH_PORT_NULL;
-const 	mach_port_t 	kIOMainPortDefault = MACH_PORT_NULL;
+const 	mach_port_t 	kIOMainPortDefault   = MACH_PORT_NULL;
 
+kern_return_t
+IOMainPort(mach_port_t bootstrapPort, mach_port_t * mainPort)
+{
+	return IOMasterPort(bootstrapPort, mainPort);
+}
 
 static mach_port_t
 __IOGetDefaultMasterPort()
@@ -139,6 +144,14 @@ __IOGetDefaultMasterPort()
 
     return( masterPort );
 }
+
+#if TARGET_OS_SIMULATOR
+/* compatibility symbol for IOKit_sim */
+extern kern_return_t
+host_get_io_master(
+	host_t host,
+	io_main_t *io_main);
+#endif /* TARGET_OS_SIMULATOR */
 
 kern_return_t
 #if TARGET_OS_SIMULATOR
@@ -183,7 +196,14 @@ IOMasterPort( mach_port_t bootstrapPort __unused, mach_port_t * masterPort )
 #endif
 
     host_port = mach_host_self();
+#if TARGET_OS_SIMULATOR
     result = host_get_io_master(host_port, masterPort);
+#elif defined(DARLING)
+    /* our host port still calls this the io master port (osfmk/mach/mach_host.defs) */
+    result = host_get_io_master(host_port, masterPort);
+#else
+    result = host_get_io_main(host_port, masterPort);
+#endif /* TARGET_OS_SIMULATOR */
 
 #ifdef __BLOCKS__
     static dispatch_once_t versionOnce;
@@ -203,12 +223,6 @@ IOMasterPort( mach_port_t bootstrapPort __unused, mach_port_t * masterPort )
     */
     if (host_port) mach_port_deallocate(mach_task_self(), host_port);
     return result;
-}
-
-kern_return_t
-IOMainPort( mach_port_t bootstrapPort, mach_port_t * mainPort )
-{
-    return IOMasterPort(bootstrapPort, mainPort);
 }
 
 kern_return_t
@@ -266,8 +280,7 @@ IOObjectGetClass(
 	io_object_t	object,
 	io_name_t       className )
 {
-    kern_return_t result = _IOObjectGetClass(object, 0, className);
-    return result;
+    return _IOObjectGetClass(object, 0, className);
 }
 
 kern_return_t
@@ -292,8 +305,7 @@ _IOObjectGetClass(
     }
 #endif /* !TARGET_OS_SIMULATOR */
 
-    kern_return_t result = ( override ? kIOReturnSuccess : io_object_get_class( object, className ));
-    return result;
+    return ( override ? kIOReturnSuccess : io_object_get_class( object, className ));
 }
 
 
@@ -798,6 +810,7 @@ IOServiceAddMatchingNotification(
         return kIOReturnBadArgument;
 
     io_user_reference_t	asyncRef[kIOMatchingCalloutCount];
+    bzero(asyncRef, sizeof(asyncRef));
 
     asyncRef[kIOMatchingCalloutFuncIndex]   = (io_user_reference_t) callback;
     asyncRef[kIOMatchingCalloutRefconIndex] = (io_user_reference_t) refcon;
@@ -822,6 +835,7 @@ IOServiceAddInterestNotification(
 
     io_user_reference_t	asyncRef[kIOInterestCalloutCount];
     kern_return_t	kr;
+    bzero(asyncRef, sizeof(asyncRef));
 
     asyncRef[kIOInterestCalloutFuncIndex]    = (io_user_reference_t) callback;
     asyncRef[kIOInterestCalloutRefconIndex]  = (io_user_reference_t) refcon;
@@ -1418,6 +1432,43 @@ IOServiceWaitQuiet(
     return( kr );
 }
 
+kern_return_t
+IOKitWaitQuietWithOptions(
+                          mach_port_t     _masterPort,
+                          mach_timespec_t * waitTime,
+                          IOOptionBits    options )
+{
+#if IOKIT_SERVER_VERSION >= 20210810 && !TARGET_OS_SIMULATOR
+
+    io_service_t     root;
+    kern_return_t    kr;
+    mach_timespec_t    defaultWait = { 0, -1 };
+    mach_port_t        masterPort;
+
+    if (MACH_PORT_NULL == _masterPort)
+    masterPort = __IOGetDefaultMasterPort();
+    else
+    masterPort = _masterPort;
+
+    kr = io_registry_entry_from_path( masterPort,
+            kIOServicePlane ":/", &root );
+
+    if( kr == KERN_SUCCESS) {
+    if( 0 == waitTime)
+        waitTime = &defaultWait;
+    kr = io_service_wait_quiet_with_options( root, *waitTime, options );
+    IOObjectRelease( root );
+    }
+
+    if ((masterPort != MACH_PORT_NULL) && (masterPort != _masterPort))
+    mach_port_deallocate(mach_task_self(), masterPort);
+
+    return( kr );
+#else // IOKIT_SERVER_VERSION >= 20210810 && !TARGET_OS_SIMULATOR
+#pragma unused(_masterPort, waitTime, options)
+    return KERN_NOT_SUPPORTED;
+#endif
+}
 
 kern_return_t
 IOKitWaitQuiet(
@@ -2460,8 +2511,7 @@ IORegistryEntryGetPath(
 	const io_name_t		plane,
 	io_string_t		path )
 {
-    kern_return_t kr = io_registry_entry_get_path( entry, (char *) plane, path );
-    return kr;
+    return io_registry_entry_get_path( entry, (char *) plane, path );
 }
 
 CFStringRef
@@ -2516,8 +2566,7 @@ IORegistryEntryGetName(
 	io_registry_entry_t	entry,
 	io_name_t 	        name )
 {
-    kern_return_t result = ( io_registry_entry_get_name( entry, name ));
-    return result;
+    return io_registry_entry_get_name( entry, name );
 }
 
 kern_return_t
@@ -2529,9 +2578,8 @@ IORegistryEntryGetNameInPlane(
 
     if( NULL == plane)
         plane = "";
-    kern_return_t result = ( io_registry_entry_get_name_in_plane( entry,
+    return ( io_registry_entry_get_name_in_plane( entry,
                                                                  (char *) plane, name ));
-    return result;
 }
 
 kern_return_t
@@ -2543,9 +2591,8 @@ IORegistryEntryGetLocationInPlane(
 
     if( NULL == plane)
         plane = "";
-    kern_return_t result = ( io_registry_entry_get_location_in_plane( entry,
-                                                                     (char *) plane, location ));
-    return result;
+    return io_registry_entry_get_location_in_plane( entry,
+                                                                     (char *) plane, location );
 }
 
 kern_return_t
@@ -2662,7 +2709,7 @@ IORegistryEntrySearchCFProperty(
         if( buffer && CFStringGetCString( key, buffer, bufferSize, kCFStringEncodingMacRoman))
             cStr = buffer;
     }
-if (!cStr) kr = kIOReturnError;
+    if (!cStr) kr = kIOReturnError;
 #if IOKIT_SERVER_VERSION >= 20140421
     else if (kIOCFSerializeToBinary & gIOKitLibSerializeOptions)
     {
@@ -3165,7 +3212,7 @@ IOInitContainerClasses()
 /* 32bit binary compatibility routines for deprecated APIs */
 #if !defined(__LP64__)
 
-// Compatability routines with 32bit IOKitLib
+// Compatibility routines with 32bit IOKitLib
 kern_return_t
 IOConnectMethodScalarIScalarO( 
 	io_connect_t	connect,
@@ -3535,4 +3582,77 @@ boolean_t ev_try_lock(OSSpinLock * l)
 void ev_unlock(OSSpinLock * l)
 {
     OSSpinLockUnlock(l);
+}
+
+/* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+
+kern_return_t
+IOServiceCopySystemStateNotificationService(
+        mach_port_t		masterPort,
+        io_service_t  * service)
+{
+	*service = IOServiceGetMatchingService(masterPort, IOServiceMatching("IOSystemStateNotification"));
+
+	return (*service != MACH_PORT_NULL) ? kIOReturnSuccess : kIOReturnUnsupported;
+}
+
+kern_return_t
+IOServiceStateNotificationItemCreate(io_service_t service, CFStringRef itemName, CFDictionaryRef value)
+{
+	kern_return_t kr;
+	CFMutableDictionaryRef setValue;
+
+	if (!itemName || !value) {
+		return kIOReturnBadArgument;
+	}
+
+	setValue = CFDictionaryCreateMutableCopy(kCFAllocatorDefault, 0, value);
+	CFDictionarySetValue(setValue, CFSTR(kIOStateNotificationNameKey), itemName);
+	kr = IORegistryEntrySetCFProperty(service, CFSTR(kIOStateNotificationItemCreateKey), setValue);
+	CFRelease(setValue);
+
+	return kr;
+}
+
+kern_return_t
+IOServiceStateNotificationItemSet(io_service_t service, CFStringRef itemName, CFDictionaryRef value)
+{
+	kern_return_t kr;
+	CFMutableDictionaryRef setValue;
+
+	if (!itemName || !value) {
+		return kIOReturnBadArgument;
+	}
+
+	setValue = CFDictionaryCreateMutableCopy(kCFAllocatorDefault, 0, value);
+	CFDictionarySetValue(setValue, CFSTR(kIOStateNotificationNameKey), itemName);
+	kr = IORegistryEntrySetCFProperty(service, CFSTR(kIOStateNotificationItemSetKey), setValue);
+	CFRelease(setValue);
+
+	return kr;
+}
+
+kern_return_t
+IOServiceStateNotificationItemCopy(io_service_t service, CFStringRef itemName, CFDictionaryRef * value)
+{
+	kern_return_t kr;
+	CFMutableDictionaryRef dict;
+	CFTypeRef result;
+
+	kr = IORegistryEntryCreateCFProperties(service, &dict, kCFAllocatorDefault, 0);
+	if (kIOReturnSuccess != kr) {
+		return kr;
+	}
+
+	result = CFDictionaryGetValue(dict, itemName);
+	if (result) {
+		CFRetain(result);
+		*value = result;
+		kr = kIOReturnSuccess;
+	} else {
+		kr = kIOReturnNotFound;
+	}
+	*value = result;
+
+	return kr;
 }

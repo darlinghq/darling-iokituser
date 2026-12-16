@@ -30,6 +30,7 @@
 #include <IOKit/pwr_mgt/IOPMLibDefs.h>
 #include <IOKit/pwr_mgt/IOPM.h>
 #include <IOKit/pwr_mgt/IOPMLib.h>
+#include <IOKit/pwr_mgt/IOPMAssertionCategories.h>
 #include <IOKit/ps/IOPowerSources.h>
 #include <sys/cdefs.h>
 
@@ -124,6 +125,10 @@ enum {
  */
 #define kIOPMLimitedPowerWakeRequestEntitlement    CFSTR("com.apple.private.iokit.limitedpower-wakerequest")
 
+/*! @define kIOPMAssertionSoftwareUpdateEntitlement
+ *  @abstract   Apple internal entitlement for kIOPMAssertionTypeSoftwareUpdateTask
+ */
+#define kIOPMAssertionTypeSoftwareUpdateEntitlement     CFSTR("com.apple.private.iokit.assertion-softwareupdate")
 /*!
  * @constant    kIOPMServerBootstrapName
  * @abstract    Do not use. There's no reason for any code outside of PowerManagement to use this.
@@ -516,6 +521,13 @@ IOReturn IOPMRequestSysWake(CFDictionaryRef request);
  */
 #define kIOPMAssertionTypeSystemIsActive                    CFSTR("SystemIsActive")
 
+/* @define          kIOPMAssertionTypeSoftwareUpdateTask
+ * @abstrct         Prevents device sleep in DarkWake
+ * @discussion      This assertion will keep the device awake in DarkWake and SilentRunning
+                    on battery and AC. To be used only for software updates. Requires an entitlement
+ */
+#define kIOPMAssertionTypeSoftwareUpdateTask                CFSTR("SoftwareUpdateTask")
+
 
 // Disables AC Power Inflow (requires root to initiate)
 #define kIOPMAssertionTypeDisableInflow                     CFSTR("DisableInflow")
@@ -552,6 +564,18 @@ IOReturn IOPMRequestSysWake(CFDictionaryRef request);
 #define kPMASLAssertionActionNameChange         "NameChange"
 #define kPMASLAssertionActionSuspend            "Suspended"
 #define kPMASLAssertionActionResume             "Resumed"
+#define kPMASLAssertionActionSystemTimeout      "SystemTimeOutExpired"
+#define kPMASLAssertionActionSessionStart       "SessionStarted"
+#define kPMASLAssertionActionSessionEnd         "SessionEnded"
+
+// Async Assertion Actions
+#define kPMAsyncAssertionActionCreate             "Created"
+#define kPMAsyncAssertionActionRelease            "Released"
+#define kPMAsyncAssertionActionTimeOut            "TimedOut"
+#define kPMAsyncAssertionActionTurnOff            "TurnedOff"
+#define kPMAsyncAssertionActionTurnOn             "TurnedOn"
+#define kPMAsyncAssertionActionNameChange         "NameChange"
+
 
 #pragma mark Private Assertion Dictionary Keys
 /*
@@ -600,6 +624,11 @@ IOReturn IOPMRequestSysWake(CFDictionaryRef request);
  *  @abstract The owning process's PID.
  */
 #define kIOPMAssertionPIDKey                                CFSTR("AssertPID")
+
+/*! @constant kIOPMAssertionProcessKey
+ *  @abstract The owning process name.
+ */
+#define kIOPMAssertionProcessKey                             CFSTR("AssertProcess")
 
 /*! @constant   kIOPMAssertionGlobalIDKey
  *  @abstract   A uint64_t integer that can uniuely identify an assertion system-wide.
@@ -692,6 +721,25 @@ IOReturn IOPMRequestSysWake(CFDictionaryRef request);
 #define kIOPMAssertionExitSilentRunning                     CFSTR("ExitSilentRunning")
 
 /*!
+ * @define          kIOPMAssertionInstanceMetadataKey
+ *
+ * @abstract        This CFDictionary key in assertion info dictionary specifies metadata specific to this instance of
+ *                  the assertion. This may be any information or identifiers that are useful for debug and help
+ *                  correlate this assertion activity with other logs.
+ *
+ * @discussion      The value for this key will be a CFStringRef. For logging purposes, the value may be truncated
+ *                  past 32 characters so clients are encouraged to keep the value concise, and drop any repeating
+ *                  or non-useful characters.
+ *
+ *                  Common use-cases for this field would be IDs and hashes that would uniquely identify the
+ *                  assertion and help trace it across logs.
+ *
+ *                  This optional property can be set at the time of assertion creation and cannot be changed
+ *                  later.
+*/
+#define kIOPMAssertionInstanceMetadataKey                           CFSTR("InstanceMetadata")
+
+/*!
  * @define          kIOPMAssertionResourcesUsed
  *
  * @abstract        This CFDictionary key in assertion info dictionary lists the resources used
@@ -720,6 +768,20 @@ IOReturn IOPMRequestSysWake(CFDictionaryRef request);
 
 #define kIOPMAssertionProcessingHotPlug                     CFSTR("ProcessingHotPlug")
 
+/*!
+ * @define          kIOPMAssertionSensorsActive
+ *
+ * @abstract        The CFDictionary key in assertion info dictionary for enabling WindowServer to hold off sleep
+ *                  when sensors are active
+ *
+ * @discussion      The value for this key will be a CFBooleanRef, with value <code>kCFBooleanTrue</code>
+ *                  This property is valid only for assertion <code>@link kIOPMAssertionTypePreventSystemSleep @/link</code>
+ *                  and should be used only by WindowServer. When an assertion with this property is created the device will
+ *                  not sleep on lid close.
+ */
+
+#define kIOPMAssertionSensorsActive                     CFSTR("SensorsActive")
+
 /*
  * Resource strings that can be used with kIOPMAssertionResourcesUsed key.
  */
@@ -728,6 +790,10 @@ IOReturn IOPMRequestSysWake(CFDictionaryRef request);
 #define kIOPMAssertionResourceGPS                           CFSTR("GPS")
 #define kIOPMAssertionResourceBaseband                      CFSTR("baseband")
 #define kIOPMAssertionResourceBluetooth                     CFSTR("bluetooth")
+#define kIOPMAssertionResourcePerfUnrestricted              CFSTR("perf-unrestricted")
+#define kIOPMAssertionResourceActuator                      CFSTR("Actuator")
+#define kIOPMAssertionResourceCamera                        CFSTR("Camera")
+
 
 /*!
  * @define          kIOPMAssertionResourcesName
@@ -742,6 +808,24 @@ IOReturn IOPMRequestSysWake(CFDictionaryRef request);
  *                  This optional property can be changed after the property is created.
  */
 #define kIOPMAssertionResourcesName                         CFSTR("ResourcesName")
+
+/*!
+ * @define          kIOPMAssertionCategoryKey
+ *
+ * @abstract        This CFDictionary key in assertion info dictionary specifies the category for the assertion.
+ *                  This desribes the high-level purpose for holding the assertion.
+ * *
+ * @discussion      The value for this key will be a CFNumberRef and should come from the
+ *                  <code>IOPMAssertionCategory</code> enumerated type. This key may be specified in
+ *                  the dictionary passed to <code>@link IOPMAssertionCreateWithProperties@/link</code>.
+ *
+ *                  The category will be used to associate additional power management policies that aid in
+ *                  system performance and user experience.
+ *
+ *                  This optional property can be set at the time of assertion creation and cannot be changed
+ *                  later.
+*/
+#define kIOPMAssertionCategoryKey                           CFSTR("Category")
 
 /*!
  * @define          kIOPMAssertionActivityBudgeted
@@ -773,10 +857,10 @@ IOReturn IOPMRequestSysWake(CFDictionaryRef request);
  *                  restarted for system maintenance even when the assertion is active.
  *
  *                  A value of kCFBooleanFalse means that the system should NOT be restarted.
- *                  This is the default value when this key is not set.
+ *                  The default value is kCFBooleanTrue when this key is not set.
  *
  *                  This optional property can be set at the time of assertion creation and
- *                  cannot be changed later.
+ *                  cannot be changed later. This is only honored for kIOPMAssertPreventUserIdleSystemSleep and kIOPMAssertionTypeSystemIsActive assertions.
  */
 
 #define kIOPMAssertionAllowsDeviceRestart                   CFSTR("AllowsDeviceRestart")
@@ -834,6 +918,37 @@ IOReturn IOPMRequestSysWake(CFDictionaryRef request);
  * @abstract Holds the assertionId returned to client on creation
  */
 #define kIOPMAsyncClientAssertionIdKey          CFSTR("AsyncClientAssertionId")
+
+/*!
+ * @constant kIOPMAsyncRemoteAssertionIdKey
+ * @abstract Holds the assertionId returned to client by powerd
+ */
+#define kIOPMAsyncRemoteAssertionIdKey          CFSTR("AsyncRemoteAssertionId")
+
+/*!
+ * @constant kIOPMAssertionIsCoalescedKey
+ * @abstract Specifies if the assertion served as a coalesced assertion within the client context. Only meant
+ *           to be used for logging purposes. This key is filled out only on release.
+ */
+#define kIOPMAssertionIsCoalescedKey                           CFSTR("IsCoalesced")
+
+/*!
+ * @constant kIOPMAsyncAssertionTimeoutTimestamp
+ * @abstract Absolute time stamp of assertion timeout
+ */
+#define kIOPMAsyncAssertionTimeoutTimestamp          CFSTR("TimeoutTimeStamp")
+
+/*!
+ * @constant kIOPMAsyncAssertionCategoryPolicyTimeoutTimestamp
+ * @abstract Absolute time stamp of assertion timeout
+ */
+#define kIOPMAsyncAssertionCategoryPolicyTimeoutTimestamp          CFSTR("PolicyTimeoutTimeStamp")
+
+/*
+ * @constant kIOPMAsyncAssertionLoggedCreate
+ * @abstract This key is set when the assertion has already been logged to powerd
+ */
+#define kIOPMAsyncAssertionLoggedCreate         CFSTR("AsyncAssertionLoggedCreate")
 
 /*!
  * @constant        kIOPMAssertionIsStateSuspendedKey
@@ -1143,6 +1258,7 @@ IOReturn IOPMCopyAssertionActivityLogWithAllocator(CFArrayRef *assertionLog, boo
  *                                                        'Retain', 'Release', 'ClientDeath', 'Timeout', 
  *                                                        'Turnoff', 'Turnon'
  *                  kIOPMAssertionPIDKey                : CFNumberRef, PID of the creating process
+ *                  kIOPMAssertionProcessKey            : CFStringRef, name of the creating process
  *
  *                  kIOPMAssertionRetainCountKey        : CFNumberRef, Retain count of this assertion
  *                  kIOPMAssertionGlobalUniqueIDKey     : CFNumberRef, Unique Id of the assertion
@@ -1161,11 +1277,37 @@ IOReturn IOPMCopyAssertionActivityLogWithAllocator(CFArrayRef *assertionLog, boo
  *  @param  prevRefCnt      Caller should set this to UINT_MAX on first call. Ons subsequent calls, caller should set this
  *                          to value returned in previous call. This field is used by IOKit as reference index of 
  *                          last entry returned on previous call.
+ *  @deprecated             Deprecated in favor of <code>@link IOPMCopyAssertionActivityUpdateWithCallback@/link</code>
  *
  *  @result                 Return kIOReturnSuccess on success.
  */
 IOReturn IOPMCopyAssertionActivityUpdate(CFArrayRef *logUpdates, bool *overflow, uint32_t *prevRefCnt);
 IOReturn IOPMCopyAssertionActivityUpdateWithAllocator(CFArrayRef *logUpdates, bool *overflow, uint32_t *prevRefCnt, CFAllocatorRef allocator);
+
+
+/*!
+ *  @function           IOPMCopyAssertionActivityUpdateWithCallback
+ *  @abstract           Returns all assertions related activity since last time this function is called.
+ *                      If this is called for first time, all available activity is returned. Depending on the
+ *                      frequency of assertion activity and any resets to the activity log, some of the activity
+ *                      entries may be lost.
+ *
+ *  @param  prevRefCnt     Caller should set this to UINT_MAX on first call. On subsequent calls, caller should set this
+ *                      This field is used by IOKit as reference index of last entry returned on previous call.
+ *
+ *  @param  inblock           Caller's block which will be executed on receiving assertion activity from powerd. The block takes
+ *                      two parameters
+ *                      @param logUpdates will point to an array of dictionaries. Each dictionary
+ *                      representing an assertion activity. Can be NULL if there are no entries to report.
+ *                      @param overflow Set to true if some of the old assertion activity entries are lost between last call
+ *                      to this function and this call.
+ *                      @param processList List of processes which did not respond in time to powerd's request to update assertion
+ *                      activity. Can be NULL.
+ *  @discussion         This function behaves similar to IOPMCopyAssertionActivityUpdate.
+ *
+ *  @result             Return kIOReturnSucess on success
+ */
+IOReturn IOPMCopyAssertionActivityUpdateWithCallback(uint32_t *prevRefCnt, dispatch_queue_t queue, void(^inblock)(CFArrayRef logUpdates, bool overflow, CFArrayRef processList));
 
 /*!
  * @function            IOPMCopyAssertionsByProcessWithAllocator
@@ -1355,6 +1497,7 @@ typedef enum  {
     kIOPMAssertionDurationException = 1,
     kIOPMAssertionAggregateException,
     kIOPMFrequentSleepWakeException,
+    kIOPMAssertionSystemTimeoutException,
 } IOPMAssertionException;
 
 typedef uintptr_t IOPMNotificationHandle;
@@ -1429,6 +1572,8 @@ void IOPMUnregisterExceptionNotification(IOPMNotificationHandle handle);
 // units - CFNumber 0/1
 #define kIOPMRestartOnPowerLossKey                      "Automatic Restart On Power Loss"
 // units - CFNumber 0/1
+#define kIOPMRestartOnPowerConnectKey                   "Automatic Restart On Power Connect"
+// units - CFNumber 0/1
 #define kIOPMWakeOnACChangeKey                          "Wake On AC Change"
 // units - CFNumber 0/1
 #define kIOPMSleepOnPowerButtonKey                      "Sleep On Power Button"
@@ -1458,8 +1603,15 @@ void IOPMUnregisterExceptionNotification(IOPMNotificationHandle handle);
 #define kIOPMTCPKeepAlivePrefKey                        "TCPKeepAlivePref"
 // units - CFNumber 0/1
 #define kIOPMProximityDarkWakeKey                       "ProximityDarkWake"
-// units - CFNumber 0/1
-#define kIOPMProModeKey                                 "ProMode"
+// Feature availability
+#define kIOPMLowPowerModeKey                            "LowPowerMode"
+// Feature availability
+#if !RC_HIDE_J316
+#define kIOPMHighPowerModeKey                           "HighPowerMode"
+#endif
+// units - CFNumber 0(Auto) / 1(LowPowerMode) / 2(HighPowerMode)
+// Alias for clients that already use LPM key for setting tri-state 0/1/2 values
+#define kIOPMCustomPowerModeKey                          kIOPMLowPowerModeKey
 
 #define kIOPMUpdateDarkWakeBGSettingKey                 "Update DarkWakeBG Setting"
 #define kIOPMDarkWakeLingerDurationKey                  "DarkWake Linger Duration"
@@ -1476,18 +1628,21 @@ void IOPMUnregisterExceptionNotification(IOPMNotificationHandle handle);
 // Deprecated in 10.8. Do not use.
 #define kIOPMRestartOnKernelPanicKey                    "RestartAfterKernelPanic"
 
-/*!
- * @constant    kIOPMSystemProModeEnaged
- * @abstract    Notify(3) string that PM fires every time the system enters ProMode.
+/*
+ * Pro mode deprecated, DO NOT USE
  */
-#define kIOPMSystemProModeEngaged						"com.apple.system.promode.engaged"
+// Alias for clients that already use ProMode key for HPM
+#if !RC_HIDE_J316
+#define kIOPMProModeKey                                 kIOPMHighPowerModeKey
+#else
+#define kIOPMProModeKey                                 "ProMode"
+#endif
+#define kIOPMSystemProModeEngaged						""
+#define kIOPMSystemProModeDisengaged					""
 
-/*!
- * @constant    kIOPMSystemProModeDisengaged
- * @abstract    Notify(3) string that PM fires every time the system exits ProMode
- */
-#define kIOPMSystemProModeDisengaged					"com.apple.system.promode.disengaged"
-
+#define kIOPMEnergyModeAutomatic                         "Automatic"
+#define kIOPMEnergyModeLow                               "LowPowerMode"
+#define kIOPMEnergyModeHigh                              "HighPowerMode"
 
 // See xnu/iokit/IOKit/pwr_mgt/IOPM.h for other PM Settings keys:
 //  kIOPMDeepSleepEnabledKey 
@@ -1667,6 +1822,41 @@ IOReturn IOPMSetPMPreference(CFStringRef key, CFTypeRef value, CFStringRef pwr_s
 @result Returns kIOReturnSuccess or an error condition if request failed.
  */
 IOReturn IOPMSetPMPreferences(CFDictionaryRef ESPrefs);
+
+#if TARGET_OS_OSX
+#define kIOPMModePreferenceEntitlement  CFSTR("com.apple.private.iokit.updatemodepreference")
+/*!
+@function      IOPMSetEnergyModePreference
+@abstract      Function for configuring mode preference based on the power source
+@discussion    Entitled callers can use this function to configure the Energy Mode to be
+               used for the specified power source.
+@param energyMode     Energy Mode - one of CFSTR(kIOPMEnergyModeAutomatic), CFSTR(kIOPMEnergyModeLow), CFSTR(kIOPMEnergyModeHigh)
+@param pwr_src CFSTR(kIOPMACPowerKey), CFSTR(kIOPMBatteryPowerKey)
+@result        Returns kIOReturnSuccess or an error condition if request failed.
+*/
+IOReturn IOPMSetEnergyModePreference(CFStringRef energyMode, CFStringRef pwr_src);
+
+#define kIOPMGamingSessionServiceEntitlement  CFSTR("com.apple.private.iokit.gamingsessionservice")
+/*!
+ *  @function   IOPMUpdateGamingSessionState
+ *  @abstract   Update Gaming Session state with powerd
+ *
+ *  @param gamingSessionActive          True if gaming session is active
+ *
+ *  @result                 Return kIOReturnSuccess on success.
+ */
+IOReturn IOPMUpdateGamingSessionState(bool gamingSessionActive);
+
+/*!
+@function      IOPMSetGamingEnergyModePreference
+@abstract      Function for configuring mode preference while gaming
+@discussion    Entitled callers can use this function to configure the Energy Mode to be used while gaming.
+@param energyMode     Energy Mode - one of CFSTR(kIOPMEnergyModeAutomatic), CFSTR(kIOPMEnergyModeLow), CFSTR(kIOPMEnergyModeHigh)
+@result        Returns kIOReturnSuccess or an error condition if request failed.
+*/
+IOReturn IOPMSetGamingEnergyModePreference(CFStringRef energyMode);
+
+#endif // TARGET_OS_OSX
 
 /*!
  @function          IOPMUsingDefaultPreferences
@@ -3008,7 +3198,7 @@ IOPMNotificationHandle IOPMRegisterForRemoteSystemPower(
  *
  *  @param message  The message client is acknowledging.
  *
- * @result          kIOReturnSuccess on sucess. Otherwise, appropriate error is returned.
+ * @result          kIOReturnSuccess on success. Otherwise, appropriate error is returned.
  */
 IOReturn IOPMAllowRemotePowerChange(IOPMNotificationHandle ref, IOMessage message);
 
@@ -3183,6 +3373,8 @@ void IOPMUnregisterNotification(IOPMNotificationHandle handle);
  *              incoming network activity. A local user may or may not be looking
  *              at the machine; as the machine may have been asleep or unattended.
  *
+ * @constant kIOPMUserAbsentWithDisplay The display is on without the user interacting with it.
+ *
  */
 enum {
     kIOPMUserPresentActive                  = (1<<0),
@@ -3190,7 +3382,8 @@ enum {
     kIOPMUserPresentPassiveWithDisplay      = (1<<2),
     kIOPMUserPresentPassiveWithoutDisplay   = (1<<3),
     kIOPMUserRemoteClientActive             = (1<<4),
-    kIOPMUserNotificationActive             = (1<<5)
+    kIOPMUserNotificationActive             = (1<<5),
+    kIOPMUserAbsentWithDisplay              = (1<<6)
 };
 
 #define kIOPMDefaultUserActivityTimeout (5*60)  // 5mins
@@ -3522,7 +3715,7 @@ IOReturn IOPMGetPerformanceWarningLevel(uint32_t *perfLevel);
  * @abstract        Returns a dictionary describing the state_id obtained from 
  *                  IOReporting channels kPMCurrStateChID and kPMPowerStatesChID. 
  *
- * @discussion      On sucess, caller is responsible for releasing the dictionary.
+ * @discussion      On success, caller is responsible for releasing the dictionary.
  *
  * @param state_id  Caller passes the state_id value obtained from kPMCurrStateChID 
  *                  and kPMPowerStatesChID channels of IOServicePM.
@@ -3574,6 +3767,80 @@ void IOPMAssertionSetBTCollection(bool enable);
 
 IOReturn IOPMEnableAsyncAssertions();
 IOReturn IOPMDisableAsyncAssertions();
+
+/* Async Assertion logging actions */
+typedef enum {
+    kAsyncAssertionCreateLog,
+    kAsyncAssertionReleaseLog,
+    kAsyncAssertionTimeoutLog,
+    kAsyncAssertionCategoryPolicyTimeoutLog,
+    kAsyncAssertionTurnOffLog,
+    kAsyncAssertionTurnOnLog,
+    kAsyncAssertionNameChangeLog,
+    kAsyncAssertionOffloadedLog,
+} kIOPMAsyncAssertionLogAction;
+
+
+// Async assertions default offload delay
+#if TARGET_OS_IOS
+#define kAsyncAssertionsDefaultOffloadDelay 1000 // Delay (in milli secs) after which assertions are offloaded to powerd
+#else
+#define kAsyncAssertionsDefaultOffloadDelay 0
+#endif
+#define kAsyncAssertionDisable "com.apple.powerd.assertionoffloadtimer"
+
+// Functions to return internal state of async assertions
+// TO BE USED FOR TESTING AND DEBUGGING ONLY
+
+/*!
+ *  @function   IOPMGetCurrentAsyncActiveAssertions
+ *  @abstract   Return current active async assertions of this process
+ *
+ *  @result     CFDictionary containing assertions with id as key. NULL if no assertions are present.
+ */
+CFDictionaryRef IOPMGetCurrentAsyncActiveAssertions(void);
+
+/*!
+ *  @function   IOPMGetCurrentAsyncReleasedAssertions
+ *  @abstract   Return current released async assertions of this process. List of assertions which have been released but have
+ *              not been offloaded to powerd
+ *
+ *  @result     CFArray containing list of assertions. NULL if no assertions are present.
+ */
+CFArrayRef IOPMGetCurrentAsyncReleasedAssertions(void);
+
+/*!
+ *  @function   IOPMGetCurrentAsyncTimedAssertions
+ *  @abstract   Return current timed async assertions of this process
+ *
+ *  @result     CFArray containing list of assertions. NULL if no assertions are present.
+ */
+CFArrayRef IOPMGetCurrentAsyncTimedAssertions(void);
+
+/*!
+ *  @function   IOPMGetCurrentAsycnRemoteAssertion
+ *  @abstract   Return current assertion active with powerd
+ *
+ *  @result     CFDictionary with all the properties of the assertion. NULL if no assertion is present
+ */
+CFDictionaryRef IOPMGetCurrentAsycnRemoteAssertion(void);
+
+/*!
+ *  @function   IOPMGetCurrentAsyncInactiveAssertions
+ *  @abstract   Return current turned off async assertions of this process
+ *
+ *  @result     CFDictionary with all the properties of the assertion. NULL if no assertion is present
+ */
+CFDictionaryRef IOPMGetCurrentAsyncInactiveAssertions(void);
+
+/*!
+ * @function    IOPMCopyActiveAsyncAssertionsByProcess
+ * @abstract    Return active async assertions held by all processes. The resulting CFDictionary has assertions
+ *              grouped by process. This is a blocking call and should be used only by command line tools such
+ *              as pmset for diagnostic purposes
+ * @result      CFDictionary - the top level key is a CFString of the pid. Each entry is a CFArray of assertions
+ */
+CFDictionaryRef IOPMCopyActiveAsyncAssertionsByProcess(void);
 
 
 __END_DECLS

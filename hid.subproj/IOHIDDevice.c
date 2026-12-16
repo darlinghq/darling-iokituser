@@ -32,6 +32,7 @@
 #include <CoreFoundation/CFBase.h>
 #include <IOKit/IOCFPlugIn.h>
 #include <IOKit/IOKitLib.h>
+#include <IOKit/hid/IOHIDHelpersPrivate.h>
 #include <IOKit/IOMessage.h>
 #include <IOKit/hid/IOHIDKeys.h>
 #include <asl.h>
@@ -47,6 +48,10 @@
 #include <dispatch/private.h>
 #include "HIDDeviceIvar.h"
 #include <IOKit/hid/IOHIDPreferences.h>
+#include <CommonCrypto/CommonDigest.h>
+#include <objc/objc-internal.h>
+
+
 
 typedef struct  __IOHIDDevice {
     struct objc_object base;
@@ -65,8 +70,14 @@ static void             __IOHIDDeviceRegisterMatchingInputElements(
                                     CFArrayRef              mutlipleMatch);
 static void             __IOHIDDeviceInputElementValueCallback(
                                     void *                  context,
-                                    IOReturn                result, 
+                                    IOReturn                result,
                                     void *                  sender);
+static void             __IOHIDDeviceInputElementValueApplier(
+                                    CFDataRef               value,
+                                    void *                  context);
+static void             __IOHIDDeviceRemovalCallbackApplier(
+                                    CFDataRef               value,
+                                    void *                  context);
 static void             __IOHIDDeviceNotification(
                                     IOHIDDeviceRef          service,
                                     io_service_t            ioservice,
@@ -120,7 +131,33 @@ static void             __IOHIDDeviceTransactionCallback(
 static Boolean          __IOHIDDeviceCallbackBaseDataIsEqual(
                                     const void *            value1,
                                     const void *            value2);
+
 static Boolean          __IOHIDDeviceSetupAsyncSupport(IOHIDDeviceRef device);
+
+static io_service_t     __IOHIDDeviceGetServiceParent(IOHIDDeviceRef device);
+
+static CFTypeRef        __IOHIDDeviceGetHIDRMHash(IOHIDDeviceRef device);
+
+static void __IOHIDDeviceCallRemovalCallbacks(IOHIDDeviceRef device, IOReturn status, CFDataRef * dataValues, CFIndex count);
+
+static void __IOHIDDeviceCallReportCallbacks(IOReturn status, CFDataRef * dataValues, CFIndex count);
+static void __IOHIDDeviceCallCommitCallbacks(IOReturn status, CFDataRef * dataValues, CFIndex count);
+
+static Boolean __IOHIDDeviceCheckDeviceHasAsyncSource(IOHIDDeviceRef device);
+
+static void __IOHIDDeviceAbortCommitCallback(const void *key, const void *value, void * context);
+static void __IOHIDDeviceAbortReportCallback(const void *key, const void *value, void * context);
+
+static void __IOHIDDeviceCleanupAsyncCallbacks(IOHIDDeviceRef device);
+static void __IOHIDDeviceCleanupCommitCallback(const void *key, const void *value, void * context);
+static void __IOHIDDeviceCleanupReportCallback(const void *key, const void *value, void * context);
+static void __IOHIDDeviceNoopReportCallback(void *                  context __unused,
+                                            IOReturn                result __unused,
+                                            void *                  sender __unused,
+                                            IOHIDReportType         type __unused,
+                                            uint32_t                reportID __unused,
+                                            uint8_t *               report __unused,
+                                            CFIndex                 reportLength __unused);
 
 //------------------------------------------------------------------------------
 typedef struct {
@@ -169,10 +206,17 @@ typedef struct {
     IOHIDDeviceRef                      device;
 } IOHIDDeviceReportCallbackInfo;
 
+typedef struct {
+    IOHIDDeviceRef  device;
+    IOHIDValueRef   value;
+} IOHIDDeviceInputElementValueApplierContext;
+
 static dispatch_once_t  __deviceInit = 0;
 static  CFSetCallBacks  __callbackBaseSetCallbacks  = {};
 
 static CFStringRef __debugKeys[] = {CFSTR(kIOHIDTransportKey), CFSTR(kIOHIDVendorIDKey), CFSTR(kIOHIDVendorIDSourceKey), CFSTR(kIOHIDProductIDKey), CFSTR(kIOHIDManufacturerKey), CFSTR(kIOHIDProductKey), CFSTR(kIOHIDPrimaryUsagePageKey), CFSTR(kIOHIDPrimaryUsageKey), CFSTR(kIOHIDCategoryKey), CFSTR(kIOHIDReportIntervalKey), CFSTR(kIOHIDSampleIntervalKey), CFSTR(kIOHIDBatchIntervalKey)};
+
+static CFStringRef __hidrmHashKeys[] = {CFSTR(kIOHIDVendorIDKey), CFSTR(kIOHIDProductIDKey), CFSTR(kIOHIDSerialNumberKey)};
 
 //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 // IOHIDDeviceCopyDescription
@@ -183,7 +227,7 @@ CFStringRef IOHIDDeviceCopyDescription(IOHIDDeviceRef device)
     CFStringRef         subDescription  = NULL;
     io_name_t           name            = "";
     io_registry_entry_t regEntry        = MACH_PORT_NULL;
-    
+
     regEntry = device->service;
     if ( regEntry && (IOObjectRetain(regEntry) != KERN_SUCCESS)) {
         regEntry = MACH_PORT_NULL;
@@ -236,7 +280,6 @@ CFStringRef IOHIDDeviceCopyDescription(IOHIDDeviceRef device)
     
     CFStringAppend(description, CFSTR(">"));
 exit:
-    
     if ( regEntry )
         IOObjectRelease(regEntry);
     
@@ -270,6 +313,8 @@ void _IOHIDDeviceReleasePrivate(IOHIDDeviceRef device)
     CFRELEASE_IF_NOT_NULL(device->removalCallbackSet);
     CFRELEASE_IF_NOT_NULL(device->inputValueCallbackSet);
     CFRELEASE_IF_NOT_NULL(device->inputReportCallbackSet);
+
+    __IOHIDDeviceCleanupAsyncCallbacks(device);
     
     if ( device->deviceInterface ) {
         (*device->deviceInterface)->Release(device->deviceInterface);
@@ -321,9 +366,23 @@ void _IOHIDDeviceReleasePrivate(IOHIDDeviceRef device)
     if (device->transaction) {
         CFRelease(device->transaction);
     }
-    
+
     if (device->batchElements) {
         CFRelease(device->batchElements);
+    }
+}
+
+//++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+// __IOHIDDeviceRemovalCallbackApplier
+//++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+void __IOHIDDeviceRemovalCallbackApplier(CFDataRef value, void *voidContext)
+{
+    if (value && voidContext) {
+        IOHIDDeviceRemovalCallbackInfo *info = (IOHIDDeviceRemovalCallbackInfo *)CFDataGetBytePtr(value);
+        IOHIDDeviceRef device = (IOHIDDeviceRef)voidContext;
+        if (info && info->callback) {
+            info->callback(info->context, kIOReturnSuccess, device);
+        }
     }
 }
 
@@ -336,34 +395,24 @@ void __IOHIDDeviceNotification(
                             natural_t               messageType,
                             void *                  messageArgument __unused)
 {
-    CFIndex index, count = 0;
-    if ( !device || (messageType != kIOMessageServiceIsTerminated) || !device->removalCallbackSet || !(count=CFSetGetCount(device->removalCallbackSet)))
+    if (!device || (messageType != kIOMessageServiceIsTerminated)) {
         return;
-    
+    }
+
     CFRetain(device);
-    
-    CFDataRef dataValues[count];
-    
-    bzero(dataValues, sizeof(CFDataRef) * count);
-    
-    CFSetGetValues(device->removalCallbackSet, (const void **)dataValues);
-    
-    for ( index=0; index<count; index++ ) {
-        IOHIDDeviceRemovalCallbackInfo *    info;
-        CFDataRef                           infoRef;
-        
-        infoRef = (CFDataRef)dataValues[index];
-        if ( !infoRef )
-            continue;
-        
-        info = (IOHIDDeviceRemovalCallbackInfo *)CFDataGetBytePtr(infoRef);
-        if ( !info )
-            continue;
-        
-        if (!info->callback)
-            continue;
-        
-        info->callback(info->context, kIOReturnSuccess, device);
+
+    os_unfair_recursive_lock_lock(&device->callbackLock);
+    CFSetRef callbacksCopy = NULL;
+    if (device->removalCallbackSet && CFSetGetCount(device->removalCallbackSet)) {
+        callbacksCopy = CFSetCreateCopy(CFGetAllocator(device), device->removalCallbackSet);
+    }
+    os_unfair_recursive_lock_unlock(&device->callbackLock);
+
+    if (callbacksCopy) {
+        CFSetApplyFunction(callbacksCopy,
+                          (CFSetApplierFunction)__IOHIDDeviceRemovalCallbackApplier,
+                          device);
+        CFRelease(callbacksCopy);
     }
 
     CFRelease(device);
@@ -417,7 +466,9 @@ IOHIDDeviceRef IOHIDDeviceCreate(
     device->deviceInterface = deviceInterface;
     device->deviceTimeStampedInterface = deviceTimeStampedInterface;
     device->service         = service;
-    
+    device->deviceLock      = OS_UNFAIR_RECURSIVE_LOCK_INIT;
+    device->callbackLock    = OS_UNFAIR_RECURSIVE_LOCK_INIT;
+
     IORegistryEntryGetRegistryEntryID(service, &device->regID);
 
     return device;
@@ -455,7 +506,13 @@ IOReturn IOHIDDeviceOpen(
     if (!device || !device->deviceInterface)
         return kIOReturnBadArgument;
 
-    return (*device->deviceInterface)->open(device->deviceInterface, options);
+    IOReturn result;
+
+    os_unfair_recursive_lock_lock(&device->deviceLock);
+    result = (*device->deviceInterface)->open(device->deviceInterface, options);
+    os_unfair_recursive_lock_unlock(&device->deviceLock);
+
+    return result;
 }
 
 //------------------------------------------------------------------------------
@@ -468,12 +525,17 @@ IOReturn IOHIDDeviceClose(
     if (!device || !device->deviceInterface)
         return kIOReturnBadArgument;
 
+    IOReturn result;
+
+    os_unfair_recursive_lock_lock(&device->deviceLock);
     if ( device->inputValueCallbackSet )
         CFSetRemoveAllValues(device->inputValueCallbackSet);
     if ( device->inputReportCallbackSet )
         CFSetRemoveAllValues(device->inputReportCallbackSet);
-    
-    return (*device->deviceInterface)->close(device->deviceInterface, options);
+    result = (*device->deviceInterface)->close(device->deviceInterface, options);
+    os_unfair_recursive_lock_unlock(&device->deviceLock);
+
+    return result;
 }
 
 //------------------------------------------------------------------------------
@@ -546,6 +608,8 @@ CFTypeRef IOHIDDeviceGetProperty(
     if (!device)
         return NULL;
 
+    os_unfair_recursive_lock_lock(&device->deviceLock);
+    
     if (device->deviceInterface) {
         ret = (*device->deviceInterface)->getProperty(
                                                 device->deviceInterface,
@@ -561,6 +625,12 @@ CFTypeRef IOHIDDeviceGetProperty(
             property = NULL;
         }
     }
+    
+    if (CFEqual(key, CFSTR("HIDRMHash")) && !property) {
+        property = __IOHIDDeviceGetHIDRMHash(device);
+    }
+    
+    os_unfair_recursive_lock_unlock(&device->deviceLock);
 
     return property;
 }
@@ -576,13 +646,17 @@ Boolean IOHIDDeviceSetProperty(
     if (!device)
         return FALSE;
 
+    Boolean result = FALSE;
+    os_unfair_recursive_lock_lock(&device->deviceLock);
     if (!device->properties) {
         device->properties = CFDictionaryCreateMutable(CFGetAllocator(device),
                                                         0,
                                                         &kCFTypeDictionaryKeyCallBacks,
                                                         &kCFTypeDictionaryValueCallBacks);
-        if (!device->properties)
-            return FALSE;
+        if (!device->properties) {
+            os_unfair_recursive_lock_unlock(&device->deviceLock);
+            return result;
+        }
     }
     
     device->isDirty = TRUE;
@@ -599,9 +673,11 @@ Boolean IOHIDDeviceSetProperty(
     }
     
 exit:
-    return (*device->deviceInterface)->setProperty(device->deviceInterface, 
+    os_unfair_recursive_lock_unlock(&device->deviceLock);
+    result = (*device->deviceInterface)->setProperty(device->deviceInterface, 
                                                    key, 
                                                    property) == kIOReturnSuccess;
+    return result;
 }
 
 //------------------------------------------------------------------------------
@@ -620,7 +696,7 @@ CFArrayRef IOHIDDeviceCopyMatchingElements(
                                         matching,
                                         &elements,
                                         options);
-                                        
+    
     if ( ret != kIOReturnSuccess && elements ) {
         CFRelease(elements);
         elements = NULL;
@@ -635,6 +711,7 @@ CFArrayRef IOHIDDeviceCopyMatchingElements(
             element = (IOHIDElementRef)CFArrayGetValueAtIndex(elements, index);
             _IOHIDElementSetDevice(element, device);
             
+            os_unfair_recursive_lock_lock(&device->deviceLock);
             if (device->elements ||
                 (device->elements = CFSetCreateMutable(CFGetAllocator(device),
                                                         0,
@@ -646,6 +723,7 @@ CFArrayRef IOHIDDeviceCopyMatchingElements(
                     }
                 }
             }
+            os_unfair_recursive_lock_unlock(&device->deviceLock);
         }
     }
     
@@ -655,6 +733,7 @@ CFArrayRef IOHIDDeviceCopyMatchingElements(
 //------------------------------------------------------------------------------
 // __IOHIDDeviceSetupAsyncSupport
 //------------------------------------------------------------------------------
+// This function should only be called under the deviceLock lock.
 Boolean __IOHIDDeviceSetupAsyncSupport(IOHIDDeviceRef device)
 {
     IOReturn                    ret             = kIOReturnError;
@@ -679,7 +758,7 @@ Boolean __IOHIDDeviceSetupAsyncSupport(IOHIDDeviceRef device)
     os_assert(device->queuePort, "Failed to get queue port %p %p", device->queuePort, &device->sourceContext);
     
     if (!device->notificationPort) {
-        device->notificationPort = IONotificationPortCreate(kIOMasterPortDefault);
+        device->notificationPort = IONotificationPortCreate(kIOMainPortDefault);
     }
     os_assert(device->notificationPort, "Failed to create notification port %p", device->notificationPort);
     
@@ -700,6 +779,7 @@ void IOHIDDeviceScheduleWithRunLoop(
     if (!device)
         return;
 
+    os_unfair_recursive_lock_lock(&device->deviceLock);
     if (device->runLoop) {
         IOHIDDeviceUnscheduleFromRunLoop(device, device->runLoop, device->runLoopMode);
     }
@@ -715,11 +795,15 @@ void IOHIDDeviceScheduleWithRunLoop(
     if (source) {
         CFRunLoopAddSource(device->runLoop, source, device->runLoopMode);
     }
+
+    IOHIDQueueRef queue = device->queue;
+
+    os_unfair_recursive_lock_unlock(&device->deviceLock);
     
     // Default queue has already been created, so go ahead and schedule it
-    if (device->queue) {
-        IOHIDQueueScheduleWithRunLoop(device->queue, device->runLoop, device->runLoopMode);
-        IOHIDQueueStart(device->queue);
+    if (queue) {
+        IOHIDQueueScheduleWithRunLoop(queue, runLoop, runLoopMode);
+        IOHIDQueueStart(queue);
     }
 }
 
@@ -731,28 +815,43 @@ void IOHIDDeviceUnscheduleFromRunLoop(
                                 CFRunLoopRef                    runLoop __unused,
                                 CFStringRef                     runLoopMode __unused)
 {
+    os_unfair_recursive_lock_lock(&device->deviceLock);
     if (!device->runLoop) {
+        os_unfair_recursive_lock_unlock(&device->deviceLock);
         return;
     }
+
+    IOHIDQueueRef queue = device->queue;
+    CFRunLoopRef prevRunLoop = device->runLoop;
+    CFStringRef prevRunLoopMode = device->runLoopMode;
+    os_unfair_recursive_lock_unlock(&device->deviceLock);
     
-    if (device->queue) {
-      IOHIDQueueStop(device->queue);
-      IOHIDQueueUnscheduleFromRunLoop(device->queue, device->runLoop, device->runLoopMode);
+    if (queue) {
+      IOHIDQueueStop(queue);
+      IOHIDQueueUnscheduleFromRunLoop(queue, prevRunLoop, prevRunLoopMode);
     }
-    
+
+    os_unfair_recursive_lock_lock(&device->deviceLock);
     if (device->notificationPort) {
         CFRunLoopSourceRef source = IONotificationPortGetRunLoopSource(device->notificationPort);
         if (source) {
-            CFRunLoopRemoveSource(device->runLoop, source, device->runLoopMode);
+            CFRunLoopRemoveSource(prevRunLoop, source, prevRunLoopMode);
         }
     }
     
     if (device->asyncEventSource) {
-        CFRunLoopRemoveSource(device->runLoop, device->asyncEventSource, device->runLoopMode);
+        CFRunLoopRemoveSource(prevRunLoop, device->asyncEventSource, prevRunLoopMode);
     }
-    
-    device->runLoop = NULL;
-    device->runLoopMode = NULL;
+
+    if (device->runLoop == prevRunLoop) {
+        device->runLoop = NULL;
+        device->runLoopMode = NULL;
+    }
+    os_unfair_recursive_lock_unlock(&device->deviceLock);
+
+    // Always do immediate cleanup regardless of runloop
+    // This avoids cross-thread coordination issues during shutdown
+    __IOHIDDeviceAbortPendingCallbacks(device, prevRunLoop);
 }
 
 //------------------------------------------------------------------------------
@@ -760,11 +859,12 @@ void IOHIDDeviceUnscheduleFromRunLoop(
 //------------------------------------------------------------------------------
 void IOHIDDeviceSetDispatchQueue(IOHIDDeviceRef device, dispatch_queue_t queue)
 {
+    os_unfair_recursive_lock_lock(&device->deviceLock);
     os_assert(__IOHIDDeviceSetupAsyncSupport(device));
     
-    char label[32] = {0};
+    char label[256] = {0};
     
-    snprintf(label, sizeof(label), "IOHIDDeviceRef:0x%llx", device->regID);
+    snprintf(label, sizeof(label), "%s.IOHIDDeviceRef:0x%llx", dispatch_queue_get_label (queue) ? dispatch_queue_get_label (queue) : "", device->regID);
     
     device->dispatchQueue = dispatch_queue_create_with_target(label, DISPATCH_QUEUE_SERIAL, queue);
     require(device->dispatchQueue, exit);
@@ -779,21 +879,27 @@ void IOHIDDeviceSetDispatchQueue(IOHIDDeviceRef device, dispatch_queue_t queue)
                 size_t size = 0;
                 mach_msg_header_t *header = dispatch_mach_msg_get_msg(message, &size);
                 
-                // this will call into _cfmachPortCallback in IOHIDDeviceClass
+                // this will call into _portCallback in IOHIDDeviceClass
                 ((CFRunLoopSourceContext1*)&device->sourceContext)->perform(header, size, NULL, device->queuePort);
                 break;
             }
             case DISPATCH_MACH_CANCELED: {
+                os_unfair_recursive_lock_lock(&device->deviceLock);
                 dispatch_release(device->dispatchMach);
                 device->dispatchMach = NULL;
-                
-                if (device->cancelHandler && !device->queue) {
+                IOHIDQueueRef queue = device->queue;
+                os_unfair_recursive_lock_unlock(&device->deviceLock);
+
+                __IOHIDDeviceAbortPendingCallbacks(device, NULL);
+
+                os_unfair_recursive_lock_lock(&device->callbackLock);
+                if (device->cancelHandler && !queue) {
                     (device->cancelHandler)();
                     Block_release(device->cancelHandler);
                     device->cancelHandler = NULL;
                 }
-                
-                 dispatch_release(device->dispatchQueue);
+                os_unfair_recursive_lock_unlock(&device->callbackLock);
+                dispatch_release(device->dispatchQueue);
                 CFRelease(device);
                 break;
             }
@@ -809,19 +915,25 @@ void IOHIDDeviceSetDispatchQueue(IOHIDDeviceRef device, dispatch_queue_t queue)
         
         CFRetain(device);
         IOHIDQueueSetCancelHandler(device->queue, ^{
+            os_unfair_recursive_lock_lock(&device->deviceLock);
             CFRelease(device->queue);
             device->queue = NULL;
-            
-            if (device->cancelHandler && !device->dispatchMach) {
+            dispatch_mach_t dispatchMach = device->dispatchMach;
+            os_unfair_recursive_lock_unlock(&device->deviceLock);
+
+            os_unfair_recursive_lock_lock(&device->callbackLock);
+            if (device->cancelHandler && !dispatchMach) {
                 (device->cancelHandler)();
                 Block_release(device->cancelHandler);
                 device->cancelHandler = NULL;
             }
+            os_unfair_recursive_lock_unlock(&device->callbackLock);
             CFRelease(device);
         });
     }
     
 exit:
+    os_unfair_recursive_lock_unlock(&device->deviceLock);
     return;
 }
 
@@ -830,9 +942,11 @@ exit:
 //------------------------------------------------------------------------------
 void IOHIDDeviceSetCancelHandler(IOHIDDeviceRef device, dispatch_block_t handler)
 {
+    os_unfair_recursive_lock_lock(&device->callbackLock);
     os_assert(!device->cancelHandler && handler);
     
     device->cancelHandler = Block_copy(handler);
+    os_unfair_recursive_lock_unlock(&device->callbackLock);
 }
 
 //------------------------------------------------------------------------------
@@ -893,6 +1007,7 @@ void IOHIDDeviceRegisterRemovalCallback(
     
     os_assert(device->dispatchStateMask == kIOHIDDispatchStateInactive, "Device has already been activated/cancelled.");
     
+    os_unfair_recursive_lock_lock(&device->callbackLock);
     if (!device->removalCallbackSet) {
         device->removalCallbackSet = CFSetCreateMutable(NULL, 0, &__callbackBaseSetCallbacks);
     }
@@ -903,12 +1018,10 @@ void IOHIDDeviceRegisterRemovalCallback(
     require(infoRef, cleanup);
 
     if (callback) {
-        kern_return_t kret = 0;
-        
         CFSetAddValue(device->removalCallbackSet, infoRef);
         
         if (!device->notificationPort) {
-            device->notificationPort = IONotificationPortCreate(kIOMasterPortDefault);
+            device->notificationPort = IONotificationPortCreate(kIOMainPortDefault);
             require(device->notificationPort, cleanup);
             require(device->service, cleanup);
         }
@@ -920,19 +1033,23 @@ void IOHIDDeviceRegisterRemovalCallback(
             }
         }
         
-        kret = IOServiceAddInterestNotification(device->notificationPort,   // notifyPort
-                                                device->service,            // service
-                                                kIOGeneralInterest,         // interestType
-                                                (IOServiceInterestCallback)__IOHIDDeviceNotification, // callback
-                                                device,                     // refCon
-                                                &(device->notification)     // notification
-                                                );
-        require_noerr(kret, cleanup);
+        if (!device->notification) {
+            kern_return_t kret = 0;
+            kret = IOServiceAddInterestNotification(device->notificationPort,   // notifyPort
+                                                    device->service,            // service
+                                                    kIOGeneralInterest,         // interestType
+                                                    (IOServiceInterestCallback)__IOHIDDeviceNotification, // callback
+                                                    device,                     // refCon
+                                                    &(device->notification)     // notification
+                                                    );
+            require_noerr(kret, cleanup);
+        }
     } else {
         CFSetRemoveValue(device->removalCallbackSet, infoRef);
     }
     
 cleanup:
+    os_unfair_recursive_lock_unlock(&device->callbackLock);
     CFRELEASE_IF_NOT_NULL(infoRef);
 }
 
@@ -980,8 +1097,9 @@ CFArrayRef __IOHIDDeviceCopyMatchingInputElements(IOHIDDeviceRef device, CFArray
             CFRelease(matching[index]);
     }
     
-    if ( !multiple )
+    if ( !multiple ) {
         return NULL;
+    }
         
     count = CFArrayGetCount( multiple );
    
@@ -1019,8 +1137,9 @@ void __IOHIDDeviceRegisterMatchingInputElements(
 {
     CFArrayRef elements = __IOHIDDeviceCopyMatchingInputElements(device, mutlipleMatch);
     
-    if ( !elements )
+    if ( !elements ) {
         return;
+    }
         
     CFIndex         i, count;
     IOHIDElementRef element;
@@ -1049,27 +1168,32 @@ void IOHIDDeviceRegisterInputValueCallback(
 {
     CFDataRef                                   infoRef = NULL;
     IOHIDDeviceInputElementValueCallbackInfo    info    = {context, callback};
+    CFMutableSetRef inputValueSet = NULL;
     
     os_assert(device->dispatchStateMask == kIOHIDDispatchStateInactive, "Device has already been activated/cancelled.");
     
     CFRetain(device);
     
+    os_unfair_recursive_lock_lock(&device->callbackLock);
     if (!device->inputValueCallbackSet) {
-        device->inputValueCallbackSet = CFSetCreateMutable(NULL, 0, &__callbackBaseSetCallbacks);
+        inputValueSet = CFSetCreateMutable(NULL, 0, &__callbackBaseSetCallbacks);
+        device->inputValueCallbackSet = inputValueSet;
+    } else {
+        inputValueSet = device->inputValueCallbackSet;
     }
-    require(device->inputValueCallbackSet, cleanup);
+    os_unfair_recursive_lock_unlock(&device->callbackLock);
+    require(inputValueSet, cleanup);
 
     infoRef = CFDataCreate(CFGetAllocator(device), (const UInt8 *) &info, sizeof(info));
     require(infoRef, cleanup);
 
     if (callback) {
         // adding a callback
+        os_unfair_recursive_lock_lock(&device->deviceLock);
         if ( !device->queue ) {
             device->queue = IOHIDQueueCreate(CFGetAllocator(device), device, 20, 0);
-            require(device->queue, cleanup);
-            
+            require_action(device->queue, cleanup, os_unfair_recursive_lock_unlock(&device->deviceLock));
             __IOHIDDeviceRegisterMatchingInputElements(device, device->queue, device->inputMatchingMultiple);
-            
             // If a run loop has been already set, go ahead and schedule the queues
             if ( device->runLoop ) {
                 IOHIDQueueScheduleWithRunLoop(device->queue,
@@ -1084,29 +1208,42 @@ void IOHIDDeviceRegisterInputValueCallback(
                 
                 CFRetain(device);
                 IOHIDQueueSetCancelHandler(device->queue, ^{
+                    os_unfair_recursive_lock_lock(&device->deviceLock);
                     CFRelease(device->queue);
                     device->queue = NULL;
-                    
-                    if (device->cancelHandler && !device->dispatchMach) {
+                    dispatch_mach_t dispatchMach = device->dispatchMach;
+                    os_unfair_recursive_lock_unlock(&device->deviceLock);
+
+                    os_unfair_recursive_lock_lock(&device->callbackLock);
+                    if (device->cancelHandler && !dispatchMach) {
                         (device->cancelHandler)();
                         Block_release(device->cancelHandler);
                         device->cancelHandler = NULL;
                     }
+                    os_unfair_recursive_lock_unlock(&device->callbackLock);
                     CFRelease(device);
                 });
             }
         }
+        os_unfair_recursive_lock_unlock(&device->deviceLock);
+        os_unfair_recursive_lock_lock(&device->callbackLock);
         CFSetAddValue(device->inputValueCallbackSet, infoRef);
+        os_unfair_recursive_lock_unlock(&device->callbackLock);
     }
     else {
         // removing a callback
+        os_unfair_recursive_lock_lock(&device->callbackLock);
         CFSetRemoveValue(device->inputValueCallbackSet, infoRef);
+        os_unfair_recursive_lock_unlock(&device->callbackLock);
     }
     
-    if (device && device->queue)
+    os_unfair_recursive_lock_lock(&device->deviceLock);
+    if (device->queue) {
         IOHIDQueueRegisterValueAvailableCallback(device->queue, 
                                                  __IOHIDDeviceInputElementValueCallback, 
                                                  device);
+    }
+    os_unfair_recursive_lock_unlock(&device->deviceLock);
 
 cleanup:
     CFRELEASE_IF_NOT_NULL(infoRef);
@@ -1120,8 +1257,6 @@ void IOHIDDeviceSetInputValueMatching(
                                 IOHIDDeviceRef                  device, 
                                 CFDictionaryRef                 matching)
 {
-    os_assert(device->dispatchStateMask == kIOHIDDispatchStateInactive, "Device has already been activated/cancelled.");
-    
     if ( matching ) {
         CFArrayRef multiple = CFArrayCreate(CFGetAllocator(device), (const void **)&matching, 1, &kCFTypeArrayCallBacks);
         
@@ -1140,8 +1275,7 @@ void IOHIDDeviceSetInputValueMatchingMultiple(
                                 IOHIDDeviceRef                  device, 
                                 CFArrayRef                      multiple)
 {
-    os_assert(device->dispatchStateMask == kIOHIDDispatchStateInactive, "Device has already been activated/cancelled.");
-    
+    os_unfair_recursive_lock_lock(&device->deviceLock);
     if ( device->queue ) {
         IOHIDValueRef   value;
         CFArrayRef      elements;
@@ -1150,8 +1284,9 @@ void IOHIDDeviceSetInputValueMatchingMultiple(
         IOHIDQueueStop(device->queue);
         
         // drain the queue
-        while ( (value = IOHIDQueueCopyNextValue(device->queue)) )
+        while ( (value = IOHIDQueueCopyNextValue(device->queue)) ) {
             CFRelease(value);
+        }
 
         // clear the exising elements from the queue            
         elements = _IOHIDQueueCopyElements(device->queue);
@@ -1172,11 +1307,12 @@ void IOHIDDeviceSetInputValueMatchingMultiple(
         IOHIDQueueStart(device->queue);
     }
 
-    if ( device->inputMatchingMultiple ) 
+    if ( device->inputMatchingMultiple ) {
         CFRelease(device->inputMatchingMultiple);
+    }
     
     device->inputMatchingMultiple = multiple ? (CFArrayRef)CFRetain(multiple) : NULL;
-    
+    os_unfair_recursive_lock_unlock(&device->deviceLock);
 }
 
 //------------------------------------------------------------------------------
@@ -1187,7 +1323,8 @@ IOReturn IOHIDDeviceSetValue(
                                 IOHIDElementRef                 element, 
                                 IOHIDValueRef                   value)
 {
-    return (*device->deviceInterface)->setValue(
+    IOReturn result;
+    result = (*device->deviceInterface)->setValue(
                                                 device->deviceInterface,
                                                 element,
                                                 value,
@@ -1195,6 +1332,7 @@ IOReturn IOHIDDeviceSetValue(
                                                 NULL,
                                                 NULL,
                                                 0);
+    return result;
 }
 
 //------------------------------------------------------------------------------
@@ -1221,20 +1359,19 @@ IOReturn IOHIDDeviceSetValueWithCallback(
     IOHIDDeviceCallbackInfo * elementInfo = 
             (IOHIDDeviceCallbackInfo *)malloc(sizeof(IOHIDDeviceCallbackInfo));
     
-    if ( !elementInfo )
+    if ( !elementInfo ) {
         return kIOReturnNoMemory;
-
+    }
+    
     elementInfo->device     = device;
     elementInfo->callback   = callback;
     elementInfo->context    = context;
-
-    uint32_t timeoutMS = timeout * 1000;
     
     IOReturn ret = (*device->deviceInterface)->setValue(
                                                 device->deviceInterface,
                                                 element,
                                                 value,
-                                                timeoutMS,
+                                                timeout,
                                                 __IOHIDDeviceValueCallback,
                                                 elementInfo,
                                                 0);
@@ -1310,8 +1447,11 @@ IOReturn IOHIDDeviceSetValueMultipleWithCallback(
         
             ret = IOHIDTransactionCommitWithCallback(transaction, timeout, __IOHIDDeviceTransactionCallback, elementInfo);
             
-            if ( ret != kIOReturnSuccess )
+            if (ret != kIOReturnSuccess) {
                 free(elementInfo);
+            } else {
+                CFRetain(transaction);
+            }
                 
         } else { // Sync
             ret = IOHIDTransactionCommit(transaction);
@@ -1339,7 +1479,7 @@ IOReturn IOHIDDeviceGetValue(
                                 IOHIDElementRef                 element, 
                                 IOHIDValueRef *                 pValue)
 {
-    return (*device->deviceInterface)->getValue(
+    IOReturn result = (*device->deviceInterface)->getValue(
                                                 device->deviceInterface,
                                                 element,
                                                 pValue,
@@ -1347,6 +1487,7 @@ IOReturn IOHIDDeviceGetValue(
                                                 NULL,
                                                 NULL,
                                                 0);
+    return result;
 }
 
 //------------------------------------------------------------------------------
@@ -1358,7 +1499,7 @@ IOReturn IOHIDDeviceGetValueWithOptions (
                              IOHIDValueRef *                 pValue,
                              uint32_t                        options)
 {
-    return (*device->deviceInterface)->getValue(
+    IOReturn result = (*device->deviceInterface)->getValue(
                                                 device->deviceInterface,
                                                 element,
                                                 pValue,
@@ -1366,6 +1507,7 @@ IOReturn IOHIDDeviceGetValueWithOptions (
                                                 NULL,
                                                 NULL,
                                                 options);
+    return result;
 }
 
 //------------------------------------------------------------------------------
@@ -1398,26 +1540,27 @@ IOReturn IOHIDDeviceGetValueWithCallback(
     IOHIDDeviceCallbackInfo * elementInfo = 
             (IOHIDDeviceCallbackInfo *)malloc(sizeof(IOHIDDeviceCallbackInfo));
     
-    if ( !elementInfo )
+    if ( !elementInfo ) {
         return kIOReturnNoMemory;
+    }
 
     elementInfo->device     = device;
     elementInfo->callback   = callback;
     elementInfo->context    = context;
-
-    uint32_t timeoutMS = timeout * 1000;
     
     IOReturn ret = (*device->deviceInterface)->getValue(
                                                 device->deviceInterface,
                                                 element,
                                                 pValue,
-                                                timeoutMS,
+                                                timeout,
                                                 __IOHIDDeviceValueCallback,
                                                 elementInfo,
                                                 0);
+
                                                 
-    if ( ret != kIOReturnSuccess )
+    if ( ret != kIOReturnSuccess ) {
         free(elementInfo);
+    }
         
     return ret;
 }
@@ -1472,8 +1615,11 @@ IOReturn IOHIDDeviceCopyValueMultipleWithCallback(
         
             ret = IOHIDTransactionCommitWithCallback(transaction, timeout, __IOHIDDeviceTransactionCallback, elementInfo);
             
-            if ( ret != kIOReturnSuccess )
+            if (ret != kIOReturnSuccess) {
                 free(elementInfo);
+            } else {
+                CFRetain(transaction);
+            }
                 
         } else { // Sync
         
@@ -1495,11 +1641,11 @@ IOReturn IOHIDDeviceCopyValueMultipleWithCallback(
             
             for ( index = 0; index<count; index++ ) {
                 IOHIDElementRef element = (IOHIDElementRef)CFArrayGetValueAtIndex(elements, index);
-                value = IOHIDTransactionGetValue(transaction, element, 0);
+                value = _IOHIDElementGetValue(element);
                 if ( !value )
                     continue;
                      
-                CFDictionarySetValue(multiple, element, value); 
+                CFDictionarySetValue(multiple, element, value);
             }
             
             if ( CFDictionaryGetCount(multiple) == 0 ) {
@@ -1529,17 +1675,29 @@ void __IOHIDDeviceValueCallback(
 {
     IOHIDDeviceCallbackInfo *   elementInfo = (IOHIDDeviceCallbackInfo *)context;
     IOHIDDeviceRef              device      = elementInfo->device;
-    
-    if ( elementInfo->callback ) {
-        IOHIDValueCallback callback = elementInfo->callback;
-        
-        (*callback)(elementInfo->context,
-                    result, 
-                    device,
-                    value);
-    }
-    
+
+    IOHIDValueCallback callback = elementInfo->callback;
+
+    (*callback)(elementInfo->context,
+                result, 
+                device,
+                value);
+
     free(elementInfo);
+}
+
+//++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+// __IOHIDDeviceInputElementValueApplier
+//++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+void __IOHIDDeviceInputElementValueApplier(CFDataRef data, void *voidContext)
+{
+    if (data && voidContext) {
+        IOHIDDeviceInputElementValueCallbackInfo *info = (IOHIDDeviceInputElementValueCallbackInfo *)CFDataGetBytePtr(data);
+        IOHIDDeviceInputElementValueApplierContext *context = (IOHIDDeviceInputElementValueApplierContext *)voidContext;
+        if (info && info->callback) {
+            info->callback(info->context, kIOReturnSuccess, context->device, context->value);
+        }
+    }
 }
 
 //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
@@ -1547,42 +1705,36 @@ void __IOHIDDeviceValueCallback(
 //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 void __IOHIDDeviceInputElementValueCallback(
                                     void *                  context,
-                                    IOReturn                result, 
+                                    IOReturn                result,
                                     void *                  sender __unused)
 {
     IOHIDDeviceRef  device  = (IOHIDDeviceRef)context;
     IOHIDQueueRef   queue   = (IOHIDQueueRef)sender;
     IOHIDValueRef   value   = NULL;
-    
+
     if ( (queue != device->queue) || (kIOReturnSuccess != result) )
         return;
-    
+
     CFRetain(device);
 
-    CFIndex count = CFSetGetCount(device->inputValueCallbackSet);
-    
-    if ( count ) {
-        CFDataRef   dataValues[count];
-        CFIndex     index = 0;
-        
-        bzero(dataValues, sizeof(CFDataRef) * count);
-        
-        CFSetGetValues(device->inputValueCallbackSet, (const void **)dataValues);
-        
-        // Drain the queue and dispatch the values
+    os_unfair_recursive_lock_lock(&device->callbackLock);
+    CFSetRef callbacksCopy = NULL;
+    if (device->inputValueCallbackSet && CFSetGetCount(device->inputValueCallbackSet)) {
+        callbacksCopy = CFSetCreateCopy(CFGetAllocator(device), device->inputValueCallbackSet);
+    }
+    os_unfair_recursive_lock_unlock(&device->callbackLock);
+
+    if (callbacksCopy) {
         while ( (value = IOHIDQueueCopyNextValue(queue)) ) {
-            for ( index=0; index<count; index++ ) {
-                CFDataRef infoRef = (CFDataRef)dataValues[index];
-                IOHIDDeviceInputElementValueCallbackInfo *info;
-                
-                if ( !infoRef )
-                    continue;
-                info = (IOHIDDeviceInputElementValueCallbackInfo *)CFDataGetBytePtr(infoRef);
-                if (info->callback)
-                    info->callback(info->context, kIOReturnSuccess, device, value);
-            }
+            IOHIDDeviceInputElementValueApplierContext applierContext = {
+                device, value
+            };
+            CFSetApplyFunction(callbacksCopy,
+                              (CFSetApplierFunction)__IOHIDDeviceInputElementValueApplier,
+                              &applierContext);
             CFRelease(value);
         }
+        CFRelease(callbacksCopy);
     }
 
     CFRelease(device);
@@ -1634,8 +1786,7 @@ void __IOHIDDeviceTransactionCallback(
                 if ( !element )
                     continue;
 
-                /* FIX ME: provide an option to get transaction value before it is cleared */
-                value = IOHIDTransactionGetValue(transaction, element, 0);
+                value = _IOHIDElementGetValue(element);
                 if ( !value )
                     continue;
                     
@@ -1657,6 +1808,10 @@ void __IOHIDDeviceTransactionCallback(
 
     if ( elementInfo->elements )
         CFRelease(elementInfo->elements);
+
+    if (transaction) {
+        CFRelease(transaction);
+    }
         
     free(elementInfo);
 }
@@ -1669,7 +1824,7 @@ void __IOHIDDeviceTransactionCallback(
 //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 void __IOHIDDeviceReportCallbackOnce(void *                  context,
                                      IOReturn                result, 
-                                     void *                  sender, 
+                                     void *                  sender __unused, 
                                      IOHIDReportType         type, 
                                      uint32_t                reportID, 
                                      uint8_t *               report, 
@@ -1678,29 +1833,19 @@ void __IOHIDDeviceReportCallbackOnce(void *                  context,
     IOHIDDeviceReportCallbackInfo   *info   = (IOHIDDeviceReportCallbackInfo *)context;
     IOHIDDeviceRef                  device      = info->device;
     
-    CFRetain(device);
-    if ( info->callback && sender == device->deviceInterface ) {
-        info->callback(info->context,
-                       result,
-                       device,
-                       type,
-                       reportID,
-                       report,
-                       reportLength);
+    if (!__IOHIDDeviceUnregisterAsyncReportCallback(device, info)) {
+        return;
     }
-    else if ( info->callbackWithTimeStamp && sender == device->deviceTimeStampedInterface ) {
-        info->callbackWithTimeStamp(info->context,
-                                    result,
-                                    device,
-                                    type,
-                                    reportID,
-                                    report,
-                                    reportLength,
-                                    0);
-    }
-    
+
+    info->callback(info->context,
+                    result,
+                    device,
+                    type,
+                    reportID,
+                    report,
+                    reportLength);
+
     free(context);
-    CFRelease(device);
 }
 
 //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
@@ -1747,20 +1892,26 @@ void __IOHIDDeviceInputReportCallback(  void *                  context,
                                         CFIndex                 reportLength)
 {
     IOHIDDeviceRef  device  = (IOHIDDeviceRef)context;
-    CFIndex         count;
-    
-    if (device && device->inputReportCallbackSet && (count = CFSetGetCount(device->inputReportCallbackSet)) ) {
-        
+    CFSetRef callbackSetCopy = NULL;
+
+    os_unfair_recursive_lock_lock(&device->callbackLock);
+    if (CFSetGetCount(device->inputReportCallbackSet)) {
+        callbackSetCopy = CFSetCreateCopy(CFGetAllocator(device), device->inputReportCallbackSet);
+    }
+    os_unfair_recursive_lock_unlock(&device->callbackLock);
+
+    if (callbackSetCopy) {
         IOHIDDeviceInputReportApplierContext applierContext = {
             context, result, device, type, reportID, report, reportLength, 0
         };
         CFRetain(device);
-        
-        CFSetApplyFunction(device->inputReportCallbackSet,
+
+        CFSetApplyFunction(callbackSetCopy,
                            (CFSetApplierFunction)__IOHIDDeviceInputReportApplier,
                            &applierContext);
-        
+
         CFRelease(device);
+        CFRelease(callbackSetCopy);
     }
 }
 
@@ -1777,18 +1928,25 @@ void __IOHIDDeviceInputReportWithTimeStampCallback(void *                  conte
                                                    uint64_t                timeStamp)
 {
     IOHIDDeviceRef  device = (IOHIDDeviceRef)context;
-    
-    if (device && device->inputReportCallbackSet && CFSetGetCount(device->inputReportCallbackSet) ) {
+    CFSetRef callbackSetCopy = NULL;
+
+    os_unfair_recursive_lock_lock(&device->callbackLock);
+    if (CFSetGetCount(device->inputReportCallbackSet)) {
+        callbackSetCopy = CFSetCreateCopy(CFGetAllocator(device), device->inputReportCallbackSet);
+    }
+    os_unfair_recursive_lock_unlock(&device->callbackLock);
+
+    if (callbackSetCopy) {
         IOHIDDeviceInputReportApplierContext applierContext = {
             context, result, device, type, reportID, report, reportLength, timeStamp
         };
         CFRetain(device);
-        
-        CFSetApplyFunction(device->inputReportCallbackSet,
+
+        CFSetApplyFunction(callbackSetCopy,
                            (CFSetApplierFunction)__IOHIDDeviceInputReportApplier,
                            &applierContext);
-        
         CFRelease(device);
+        CFRelease(callbackSetCopy);
     }
 }
 
@@ -1831,10 +1989,12 @@ void __IOHIDDeviceRegisterInputReportCallback(IOHIDDeviceRef                    
     CFDataRef                       infoRef = NULL;
     
     CFRetain(device);
-    
+
+    os_unfair_recursive_lock_lock(&device->callbackLock);
     if (!device->inputReportCallbackSet) {
         device->inputReportCallbackSet = CFSetCreateMutable(NULL, 0, &__callbackBaseSetCallbacks);
     }
+    os_unfair_recursive_lock_unlock(&device->callbackLock);
     require(device->inputReportCallbackSet, cleanup);
     
     // adding or modifying a callback
@@ -1842,8 +2002,10 @@ void __IOHIDDeviceRegisterInputReportCallback(IOHIDDeviceRef                    
     require(infoRef, cleanup);
     
     if (callback || callbackWithTimeStamp) {
+        os_unfair_recursive_lock_lock(&device->callbackLock);
         CFSetAddValue(device->inputReportCallbackSet, infoRef);
-        
+        os_unfair_recursive_lock_unlock(&device->callbackLock);
+
         if (device->deviceTimeStampedInterface) {
             (*device->deviceTimeStampedInterface)->
                     setInputReportWithTimeStampCallback(device->deviceInterface,
@@ -1863,7 +2025,9 @@ void __IOHIDDeviceRegisterInputReportCallback(IOHIDDeviceRef                    
         }
     }
     else {
+        os_unfair_recursive_lock_lock(&device->callbackLock);
         CFSetRemoveValue(device->inputReportCallbackSet, infoRef);
+        os_unfair_recursive_lock_unlock(&device->callbackLock);
     }
     
 cleanup:
@@ -1912,7 +2076,9 @@ IOReturn IOHIDDeviceSetReport(
     if (!device || !device->deviceInterface)
         return kIOReturnBadArgument;
 
-    return (*device->deviceInterface)->setReport(
+    IOReturn result;
+
+    result = (*device->deviceInterface)->setReport(
                                                 device->deviceInterface,
                                                 reportType,
                                                 reportID,
@@ -1922,6 +2088,7 @@ IOReturn IOHIDDeviceSetReport(
                                                 NULL,
                                                 NULL,
                                                 0);
+    return result;
 }
                                 
 //------------------------------------------------------------------------------
@@ -1937,6 +2104,10 @@ IOReturn IOHIDDeviceSetReportWithCallback(
                                 IOHIDReportCallback             callback,
                                 void *                          context)
 {
+    if (!callback) {
+        callback = __IOHIDDeviceNoopReportCallback;
+    }
+
     IOHIDDeviceReportCallbackInfo *info_ptr = (IOHIDDeviceReportCallbackInfo*)malloc(sizeof(IOHIDDeviceReportCallbackInfo));
 
     if ( !info_ptr )
@@ -1945,20 +2116,32 @@ IOReturn IOHIDDeviceSetReportWithCallback(
     info_ptr->context = context;
     info_ptr->callback = callback;
     info_ptr->device = device;
+
+    IOReturn result = __IOHIDDeviceRegisterAsyncReportCallback(device,
+                                                  info_ptr,
+                                                  reportType, 
+                                                  reportID, 
+                                                  report, 
+                                                  reportLength);
+    if (result != kIOReturnSuccess) {
+        free(info_ptr);
+        return result;
+    }
     
-    uint32_t timeoutMS = timeout * 1000;
-    
-    IOReturn result = (*device->deviceInterface)->setReport(device->deviceInterface,
+    result = (*device->deviceInterface)->setReport(device->deviceInterface,
                                                              reportType,
                                                              reportID,
                                                              report,
                                                              reportLength,
-                                                             timeoutMS,
+                                                             timeout,
                                                              __IOHIDDeviceReportCallbackOnce,
                                                              info_ptr,
                                                              0);
-    if (result)
+
+    if (result) {
+        __IOHIDDeviceUnregisterAsyncReportCallback(device, info_ptr);
         free(info_ptr);
+    }
     return result;
 }
 
@@ -1975,7 +2158,9 @@ IOReturn IOHIDDeviceGetReport(
     if (!device || !device->deviceInterface)
         return kIOReturnBadArgument;
 
-    return (*device->deviceInterface)->getReport(
+    IOReturn result;
+
+    result = (*device->deviceInterface)->getReport(
                                                 device->deviceInterface,
                                                 reportType,
                                                 reportID,
@@ -1985,6 +2170,7 @@ IOReturn IOHIDDeviceGetReport(
                                                 NULL,
                                                 NULL,
                                                 0);
+    return result;
 }
 
 //------------------------------------------------------------------------------
@@ -2000,11 +2186,14 @@ IOReturn IOHIDDeviceGetReportWithCallback(
                                 IOHIDReportCallback             callback,
                                 void *                          context)
 {
+    if ( !callback ) {
+        return kIOReturnBadArgument;
+    }
     IOHIDDeviceReportCallbackInfo info = {
         context,
         callback,
         NULL,
-        device
+        device,
     };
     void *info_ptr = malloc(sizeof(info));
     
@@ -2012,20 +2201,32 @@ IOReturn IOHIDDeviceGetReportWithCallback(
         return kIOReturnNoMemory;
     
     memcpy(info_ptr, &info, sizeof(info));
+
+    IOReturn result = __IOHIDDeviceRegisterAsyncReportCallback(device,
+                                                    info_ptr,
+                                                    reportType,
+                                                    reportID,
+                                                    report,
+                                                    *pReportLength);
+    if (result != kIOReturnSuccess) {
+        free(info_ptr);
+        return result;
+    }
     
-    uint32_t timeoutMS = timeout * 1000;
-    
-    IOReturn result = (*device->deviceInterface)->getReport(device->deviceInterface,
+     result = (*device->deviceInterface)->getReport(device->deviceInterface,
                                                             reportType,
                                                             reportID,
                                                             report,
                                                             pReportLength,
-                                                            timeoutMS,
+                                                            timeout,
                                                             __IOHIDDeviceReportCallbackOnce,
                                                             (void *) info_ptr,
                                                             0);
-    if (result)
+
+    if (result) {
+        __IOHIDDeviceUnregisterAsyncReportCallback(device, info_ptr);
         free(info_ptr);
+    }
     return result;
 }
 
@@ -2037,11 +2238,289 @@ uint64_t IOHIDDeviceGetRegistryEntryID(IOHIDDeviceRef device)
     return device->regID;
 }
 
+//******************************************************************************
+// HID Pending Callback Support
+//******************************************************************************
+//------------------------------------------------------------------------------
+// __IOHIDDeviceCheckDeviceHasAsyncSource
+//------------------------------------------------------------------------------
+Boolean __IOHIDDeviceCheckDeviceHasAsyncSource(IOHIDDeviceRef device) {
+    return (device->runLoop || (device->dispatchStateMask & kIOHIDDispatchStateActive)) &&
+                     !(device->dispatchStateMask & kIOHIDDispatchStateCancelled);
+}
+
+//------------------------------------------------------------------------------
+// __IOHIDDeviceAbortCommitCallback
+//------------------------------------------------------------------------------
+void __IOHIDDeviceAbortCommitCallback(const void *key, const void *value, void * context) {
+    CFDataRef callbackInfoData = (CFDataRef) value;
+    CFRunLoopRef runLoop = (CFRunLoopRef) context;
+    IOHIDAsyncCommitCallbackInfo *callbackInfo = (IOHIDAsyncCommitCallbackInfo *) CFDataGetBytePtr(callbackInfoData);
+    IOHIDDeviceRef device = callbackInfo->device;
+
+    IOHIDTransactionCallbackInfo * info = (IOHIDTransactionCallbackInfo *) callbackInfo->context;
+    if (!info) {
+        return;
+    }
+
+    os_unfair_recursive_lock_lock(&device->callbackLock);
+    if (callbackInfo->runLoop == runLoop && callbackInfo->valid) {
+        callbackInfo->valid = false;
+        os_unfair_recursive_lock_unlock(&device->callbackLock);
+        info->callback(info->context, kIOReturnAborted, info->transaction);
+    } else {
+        os_unfair_recursive_lock_unlock(&device->callbackLock);
+    }
+}
+
+//------------------------------------------------------------------------------
+// __IOHIDDeviceAbortReportCallback 
+//------------------------------------------------------------------------------
+void __IOHIDDeviceAbortReportCallback(const void *key, const void *value, void * context) {
+    CFDataRef callbackInfoData = (CFDataRef) value;
+    CFRunLoopRef runLoop = (CFRunLoopRef) context;
+    IOHIDAsyncReportCallbackInfo *callbackInfo = (IOHIDAsyncReportCallbackInfo *) CFDataGetBytePtr(callbackInfoData);
+
+    IOHIDDeviceReportCallbackInfo   *info   = (IOHIDDeviceReportCallbackInfo *) callbackInfo->context;
+    IOHIDDeviceRef                  device      = info->device;
+
+    os_unfair_recursive_lock_lock(&device->callbackLock);
+    if (callbackInfo->runLoop == runLoop && callbackInfo->valid) {
+        callbackInfo->valid = false;
+        os_unfair_recursive_lock_unlock(&device->callbackLock);
+        info->callback(info->context,
+                        kIOReturnAborted,
+                        device,
+                        callbackInfo->type,
+                        callbackInfo->reportID,
+                        callbackInfo->report,
+                        callbackInfo->reportLength);
+    } else {
+        os_unfair_recursive_lock_unlock(&device->callbackLock);
+    }
+}
+
+//------------------------------------------------------------------------------
+// __IOHIDDeviceRegisterAsyncCommitCallback
+//------------------------------------------------------------------------------
+IOReturn __IOHIDDeviceRegisterAsyncCommitCallback(IOHIDDeviceRef     device,
+                                                 void *             context) {
+    IOReturn result = kIOReturnNotReady;
+
+    // Acquire device lock to ensure async source doesn't change during registration
+    os_unfair_recursive_lock_lock(&device->deviceLock);
+    require(__IOHIDDeviceCheckDeviceHasAsyncSource(device), exit);
+
+    IOHIDAsyncCommitCallbackInfo callbackInfo;
+    callbackInfo.context = context;
+    callbackInfo.runLoop = device->runLoop;
+    callbackInfo.device = device;
+    callbackInfo.valid = true;
+
+    CFDataRef buf = CFDataCreate(CFGetAllocator(device), 
+                                          (const UInt8*)&callbackInfo, 
+                                          sizeof(IOHIDAsyncCommitCallbackInfo));
+    require_action(buf, exit, result = kIOReturnNoMemory);
+
+    // Acquire callback lock to protect dictionary operations
+    os_unfair_recursive_lock_lock(&device->callbackLock);
+    if (!device->asyncCommitCallbacks) {
+        device->asyncCommitCallbacks = CFDictionaryCreateMutable(CFGetAllocator(device), 0, NULL, &kCFTypeDictionaryValueCallBacks);
+    }
+
+    CFDictionarySetValue(device->asyncCommitCallbacks, context, buf);
+    CFRelease(buf);
+    os_unfair_recursive_lock_unlock(&device->callbackLock);
+
+    result = kIOReturnSuccess;
+
+exit:
+    os_unfair_recursive_lock_unlock(&device->deviceLock);
+    return result;
+}
+
+
+//------------------------------------------------------------------------------
+// __IOHIDDeviceRegisterAsyncReportCallback
+//------------------------------------------------------------------------------
+IOReturn __IOHIDDeviceRegisterAsyncReportCallback(IOHIDDeviceRef         device,
+                                                 void *                 context,
+                                                 IOHIDReportType        type, 
+                                                 uint32_t               reportID, 
+                                                 uint8_t *              report, 
+                                                 CFIndex                reportLength) {
+    IOReturn result = kIOReturnNotReady;
+
+    // Acquire device lock to ensure async source doesn't change during registration
+    os_unfair_recursive_lock_lock(&device->deviceLock);
+    require(__IOHIDDeviceCheckDeviceHasAsyncSource(device), exit);
+
+    IOHIDAsyncReportCallbackInfo callbackInfo;
+    callbackInfo.context = context;
+    callbackInfo.type = type;
+    callbackInfo.reportID = reportID;
+    callbackInfo.report = report;
+    callbackInfo.reportLength = reportLength;
+    callbackInfo.runLoop = device->runLoop;
+    callbackInfo.valid = true;
+    
+    CFDataRef buf = CFDataCreate(CFGetAllocator(device), 
+                                          (const UInt8*)&callbackInfo, 
+                                          sizeof(IOHIDAsyncReportCallbackInfo));
+    require_action(buf, exit, result = kIOReturnNoMemory);
+
+    // Acquire callback lock to protect dictionary operations
+    os_unfair_recursive_lock_lock(&device->callbackLock);
+    if (!device->asyncReportCallbacks) {
+        device->asyncReportCallbacks = CFDictionaryCreateMutable(CFGetAllocator(device), 0, NULL, &kCFTypeDictionaryValueCallBacks);
+    }
+
+    CFDictionarySetValue(device->asyncReportCallbacks, context, buf);
+    CFRelease(buf);
+    os_unfair_recursive_lock_unlock(&device->callbackLock);
+
+    result = kIOReturnSuccess;
+
+exit:
+    os_unfair_recursive_lock_unlock(&device->deviceLock);
+    return result;
+}
+
+//------------------------------------------------------------------------------
+// __IOHIDDeviceUnregisterCommitCallback
+//------------------------------------------------------------------------------
+Boolean __IOHIDDeviceUnregisterAsyncCommitCallback(IOHIDDeviceRef   device,
+                                                   void *           context) {
+    os_unfair_recursive_lock_lock(&device->callbackLock);
+    Boolean ret = false;
+    require(device->asyncCommitCallbacks, exit);
+    require(CFDictionaryContainsKey(device->asyncCommitCallbacks, context), exit);
+
+    CFDataRef callbackInfoData = CFDictionaryGetValue(device->asyncCommitCallbacks, context);
+    IOHIDAsyncCommitCallbackInfo *callbackInfo = (IOHIDAsyncCommitCallbackInfo *) CFDataGetBytePtr(callbackInfoData);
+    require(callbackInfo->valid, exit);
+
+    callbackInfo->valid = false;
+    CFDictionaryRemoveValue(device->asyncCommitCallbacks, context);
+    ret = true;
+
+exit:
+    os_unfair_recursive_lock_unlock(&device->callbackLock);
+    return ret;
+}
+
+//------------------------------------------------------------------------------
+// __IOHIDDeviceUnregisterReportCallback
+//------------------------------------------------------------------------------
+Boolean __IOHIDDeviceUnregisterAsyncReportCallback(IOHIDDeviceRef   device,
+                                                   void *           context) {
+    os_unfair_recursive_lock_lock(&device->callbackLock);
+    Boolean ret = false;
+    require(device->asyncReportCallbacks, exit);
+    require(CFDictionaryContainsKey(device->asyncReportCallbacks, context), exit);
+
+    CFDataRef callbackInfoData = CFDictionaryGetValue(device->asyncReportCallbacks, context);
+    IOHIDAsyncReportCallbackInfo *callbackInfo = (IOHIDAsyncReportCallbackInfo *) CFDataGetBytePtr(callbackInfoData);
+    require(callbackInfo->valid, exit);
+
+    callbackInfo->valid = false;
+    CFDictionaryRemoveValue(device->asyncReportCallbacks, context);
+    ret = true;
+
+exit:
+    os_unfair_recursive_lock_unlock(&device->callbackLock);
+    return ret;
+}
+
+//++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+// __IOHIDDeviceAbortPendingCallbacks
+//++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+Boolean __IOHIDDeviceAbortPendingCallbacks(IOHIDDeviceRef device, CFRunLoopRef runLoop) {
+    CFDictionaryRef asyncCommitCopy = NULL;
+    CFDictionaryRef asyncElementCopy = NULL;
+    CFDictionaryRef asyncReportCopy = NULL;
+    Boolean result = true;
+
+    os_unfair_recursive_lock_lock(&device->callbackLock);
+
+    if (device->asyncCommitCallbacks) {
+        asyncCommitCopy = CFDictionaryCreateCopy(CFGetAllocator(device), device->asyncCommitCallbacks);
+    }
+    if (device->asyncReportCallbacks) {
+        asyncReportCopy = CFDictionaryCreateCopy(CFGetAllocator(device), device->asyncReportCallbacks);
+    }
+    os_unfair_recursive_lock_unlock(&device->callbackLock);
+
+    // release lock and call from copy of array, avoid calling back with the lock
+    // callbacks will free reference from the array
+    if (asyncCommitCopy) {
+        CFDictionaryApplyFunction(asyncCommitCopy, __IOHIDDeviceAbortCommitCallback, runLoop);
+        CFRelease(asyncCommitCopy);
+        asyncCommitCopy = NULL;
+    }
+    if (asyncReportCopy) {
+        CFDictionaryApplyFunction(asyncReportCopy, __IOHIDDeviceAbortReportCallback, runLoop);
+        CFRelease(asyncReportCopy);
+        asyncReportCopy = NULL;
+    }
+
+exit:
+    return result;
+}
+
+
+void __IOHIDDeviceCleanupCommitCallback(const void *key, const void *value, void * context) {
+    CFDataRef callbackInfoData = (CFDataRef) value;
+    IOHIDAsyncCommitCallbackInfo *callbackInfo = (IOHIDAsyncCommitCallbackInfo *) CFDataGetBytePtr(callbackInfoData);
+    if (!callbackInfo->valid) {
+        free(callbackInfo->context);
+    }
+}
+
+void __IOHIDDeviceCleanupReportCallback(const void *key, const void *value, void * context) {
+    CFDataRef callbackInfoData = (CFDataRef) value;
+    IOHIDAsyncReportCallbackInfo *callbackInfo = (IOHIDAsyncReportCallbackInfo *) CFDataGetBytePtr(callbackInfoData);
+    if (!callbackInfo->valid) {
+        free(callbackInfo->context);
+    }
+}
+
+void __IOHIDDeviceCleanupAsyncCallbacks(IOHIDDeviceRef device) {
+    if (device->asyncCommitCallbacks) {
+        CFDictionaryApplyFunction(device->asyncCommitCallbacks, __IOHIDDeviceCleanupCommitCallback, NULL);
+        CFRelease(device->asyncCommitCallbacks);
+        device->asyncCommitCallbacks = NULL;
+    }
+    if (device->asyncReportCallbacks) {
+        CFDictionaryApplyFunction(device->asyncReportCallbacks, __IOHIDDeviceCleanupReportCallback, NULL);
+        CFRelease(device->asyncReportCallbacks);
+        device->asyncReportCallbacks = NULL;
+    }
+}
+
+//++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+// __IOHIDDeviceNoopReportCallback
+//++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+void __IOHIDDeviceNoopReportCallback(void *                  context __unused,
+                                    IOReturn                result __unused,
+                                    void *                  sender __unused,
+                                    IOHIDReportType         type __unused,
+                                    uint32_t                reportID __unused,
+                                    uint8_t *               report __unused,
+                                    CFIndex                 reportLength __unused)
+{
+    // noop
+}
+
+
+
+
 //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 // __IOHIDDeviceGetRootKey
 //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 CFStringRef __IOHIDDeviceGetRootKey(IOHIDDeviceRef device)
 {
+    os_unfair_recursive_lock_lock(&device->deviceLock);
     if (!device->rootKey) {
         // Device Root Key
         // All *required* matching information
@@ -2071,6 +2550,7 @@ CFStringRef __IOHIDDeviceGetRootKey(IOHIDDeviceRef device)
                                                    product,
                                                    serial);
     }
+    os_unfair_recursive_lock_unlock(&device->deviceLock);
     
     return device->rootKey;
 }
@@ -2161,7 +2641,7 @@ void __IOHIDDeviceLoadProperties(IOHIDDeviceRef device)
             // Are there any UUIDs for this device?
             CFArrayRef uuids = (CFArrayRef)IOHIDPreferencesCopyDomain(__IOHIDDeviceGetRootKey(device), kCFPreferencesCurrentApplication);
             if (uuids && (CFGetTypeID(uuids) == CFArrayGetTypeID()) && CFArrayGetCount(uuids)) {
-                // VTN3 ¥ TODO: Add optional matching based on location ID and anything else you can think of
+                // VTN3 Â¥ TODO: Add optional matching based on location ID and anything else you can think of
                 uuidStr = (CFStringRef)CFArrayGetValueAtIndex(uuids, 0);
             }
         }
@@ -2220,3 +2700,141 @@ void __IOHIDSaveDeviceSet(const void *value, void *context) {
 }
 
 //------------------------------------------------------------------------------
+// __IOHIDDeviceGetServiceParent
+//------------------------------------------------------------------------------
+io_service_t __IOHIDDeviceGetServiceParent(IOHIDDeviceRef device) {
+    kern_return_t ret = kIOReturnError;
+    io_service_t parent = IO_OBJECT_NULL;
+    io_service_t interface = IO_OBJECT_NULL;
+    char *parentClass = NULL;
+    char *interfaceClass = NULL;
+
+    require_quiet(!IOObjectConformsTo(device->service, "IOHIDUserDevice"), exit);
+    
+    CFStringRef transport = (CFStringRef)IORegistryEntryCreateCFProperty(device->service, CFSTR(kIOHIDTransportKey), kCFAllocatorDefault, 0);
+    require(transport && (CFGetTypeID(transport) == CFStringGetTypeID()), exit);
+
+    // Applies to all transports which are a subject of HIDRM and have multiple interfaces
+    if(CFStringCompare(transport, CFSTR("USB"), kNilOptions) == kCFCompareEqualTo) {
+        parentClass = "IOUSBHostDevice";
+        interfaceClass = "IOUSBHostInterface";
+    } else if(CFStringCompare(transport, CFSTR("AID"), kNilOptions) == kCFCompareEqualTo) {
+        // For AID transport, we need to check both possible combinations
+        ret = IORegistryEntryGetParentEntry(device->service, kIOServicePlane, &interface);
+        require(ret == kIOReturnSuccess && interface != IO_OBJECT_NULL, exit);
+        
+        // Check for the first combination: IOAccessoryBulkDataEndpoint + IOAccessoryHSAIDBulkData
+        if (IOObjectConformsTo(interface, "IOAccessoryBulkDataEndpoint")) {
+            interfaceClass = "IOAccessoryBulkDataEndpoint";
+            parentClass = "IOAccessoryHSAIDBulkData";
+        }
+        // Check for the second combination: IOAccessoryIDBusBulkDataEndpoint + IOAccessoryIDBusBulkData
+        else if (IOObjectConformsTo(interface, "IOAccessoryIDBusBulkDataEndpoint")) {
+            interfaceClass = "IOAccessoryIDBusBulkDataEndpoint";
+            parentClass = "IOAccessoryIDBusBulkData";
+        }
+    }
+    // All other transports do not expect a parent class
+    CFRELEASE_IF_NOT_NULL(transport);
+    require(parentClass && interfaceClass, exit);
+    
+    // For USB transport, we still need to get the interface (AID already has it)
+    if (interface == IO_OBJECT_NULL) {
+        ret = IORegistryEntryGetParentEntry(device->service, kIOServicePlane, &interface);
+        require(ret == kIOReturnSuccess && interface != IO_OBJECT_NULL, exit);
+        require(IOObjectConformsTo(interface, interfaceClass), exit);
+    }
+    
+    ret = IORegistryEntryGetParentEntry(interface, kIOServicePlane, &parent);
+    require(ret == kIOReturnSuccess && parent != IO_OBJECT_NULL, exit);
+    if(!IOObjectConformsTo(parent, parentClass)) {
+        IOObjectRelease(parent);
+        parent = IO_OBJECT_NULL;
+    }
+        
+exit:
+    if(interface != IO_OBJECT_NULL) {
+        IOObjectRelease(interface);
+        interface = IO_OBJECT_NULL;
+    }
+    
+    return parent;
+}
+
+//------------------------------------------------------------------------------
+// __IOHIDDeviceGetHIDRMHash
+//------------------------------------------------------------------------------
+CFTypeRef __IOHIDDeviceGetHIDRMHash(IOHIDDeviceRef device) {
+    kern_return_t ret = kIOReturnError;
+    mach_timespec_t wait;
+    io_iterator_t iterator = IO_OBJECT_NULL;
+    io_iterator_t service = IO_OBJECT_NULL;
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH] = {0};
+    CFMutableDataRef hashData = CFDataCreateMutable(kCFAllocatorDefault, 0);
+    CFTypeRef result = NULL;
+    
+    CFStringRef transport = (CFStringRef)IORegistryEntryCreateCFProperty(device->service, CFSTR(kIOHIDTransportKey), kCFAllocatorDefault, 0);
+    if (transport && (CFGetTypeID(transport) == CFStringGetTypeID())) {
+        // We will not support computing hash values for the Bluetooth transport; we expect them to be set by Bluetooth to be a subject of HIDRM
+        require(CFStringCompare(transport, CFSTR(kIOHIDTransportBluetoothValue), kNilOptions) != kCFCompareEqualTo, exit);
+    }
+
+    // Append property values which are not interface specific to the hash
+    for (uint32_t index = 0; index < sizeof(__hidrmHashKeys)/sizeof(CFStringRef); index++) {
+        CFTypeRef object;
+        
+        object = IORegistryEntryCreateCFProperty(device->service, __hidrmHashKeys[index], kCFAllocatorDefault, 0);
+        if (!object)
+            continue;
+        
+        if (CFGetTypeID(object) == CFNumberGetTypeID()) {
+            uint32_t value = 0;
+            CFNumberGetValue(object, kCFNumberSInt32Type, &value);
+            CFDataAppendBytes(hashData, (const uint8_t *)&value, sizeof(value));
+        }
+        else if (CFGetTypeID(object) == CFStringGetTypeID()) {
+            CFDataRef stringData = CFStringCreateExternalRepresentation(kCFAllocatorDefault, object, kCFStringEncodingUTF8, 0);
+            if(stringData) {
+                CFDataAppendBytes(hashData, CFDataGetBytePtr(stringData), CFDataGetLength(stringData));
+            }
+            CFRELEASE_IF_NOT_NULL(stringData);
+        }
+        else if (CFGetTypeID(object) == CFDataGetTypeID()) {
+            CFDataAppendBytes(hashData, CFDataGetBytePtr(object), CFDataGetLength(object));
+        }
+        
+        CFRELEASE_IF_NOT_NULL(object);
+    }
+    // Calculate the remainder of the hash by appending report descriptors
+    // Get a reference to the parent service if applicable to the transport
+    io_service_t parentService = __IOHIDDeviceGetServiceParent(device);
+    if(parentService != IO_OBJECT_NULL) {
+        _IOHIDTraverseDevicesFromParentService(parentService, (IOHIDTraverseDevicesBlock)^(io_service_t deviceService) {
+            if(deviceService == IO_OBJECT_NULL) {
+                return;
+            }
+            CFDataRef reportDescriptor = (CFDataRef)IORegistryEntryCreateCFProperty(deviceService, CFSTR(kIOHIDReportDescriptorKey), kCFAllocatorDefault, 0);
+            if(reportDescriptor) {
+                CFDataAppendBytes(hashData, CFDataGetBytePtr(reportDescriptor), CFDataGetLength(reportDescriptor));
+                CFRELEASE_IF_NOT_NULL(reportDescriptor);
+            }
+        });
+        IOObjectRelease(parentService);
+        parentService = IO_OBJECT_NULL;
+    } else {
+        CFDataRef reportDescriptor = (CFDataRef)IORegistryEntryCreateCFProperty(device->service, CFSTR(kIOHIDReportDescriptorKey), kCFAllocatorDefault, 0);
+        if(reportDescriptor) {
+            CFDataAppendBytes(hashData, CFDataGetBytePtr(reportDescriptor), CFDataGetLength(reportDescriptor));
+            CFRELEASE_IF_NOT_NULL(reportDescriptor);
+        }
+    }
+  
+    CC_SHA256(CFDataGetBytePtr(hashData), CFDataGetLength(hashData), digest);
+    result = objc_autoreleaseReturnValue((id)CFDataCreate(kCFAllocatorDefault, digest, CC_SHA256_DIGEST_LENGTH));
+    
+exit:
+    CFRELEASE_IF_NOT_NULL(hashData);
+    CFRELEASE_IF_NOT_NULL(transport);
+    return result;
+}
+

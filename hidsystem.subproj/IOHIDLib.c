@@ -50,8 +50,7 @@
 #include <AssertMacros.h>
 
 #if TARGET_OS_OSX
-#include <msgtracer_client.h>
-#include <msgtracer_keys.h>
+#include <IOKit/hid/IOHIDAnalytics.h>
 #endif //TARGET_OS_OSX
 
 #define IOHID_LOG_CURSOR _IOHIDLogCategory(kIOHIDLogCategoryCursor)
@@ -74,9 +73,11 @@ typedef enum {
 
 TCCAccessPreflightResult TCCAccessPreflight(CFStringRef service, __unused CFDictionaryRef options);
 void TCCAccessRequest(CFStringRef service, CFDictionaryRef options, void (^callback)(Boolean granted));
+Boolean TCCAccessCheckAuditToken(CFStringRef service, audit_token_t token, CFDictionaryRef options);
 
 static typeof (TCCAccessPreflight) *_preflightFunc = NULL;
 static typeof (TCCAccessRequest) *_requestFunc = NULL;
+static typeof (TCCAccessCheckAuditToken) *_checkAuditTokenFunc = NULL;
 
 static void *__loadTCCFramework()
 {
@@ -100,6 +101,12 @@ static void *__loadTCCFramework()
         _requestFunc = dlsym(tccFramework, "TCCAccessRequest");
         if (_requestFunc == NULL) {
             IOHIDLogError("Could not find TCC symbol \"TCCAccessRequest\"");
+            return;
+        }
+        
+        _checkAuditTokenFunc = dlsym(tccFramework, "TCCAccessCheckAuditToken");
+        if (_requestFunc == NULL) {
+            IOHIDLogError("Could not find TCC symbol \"TCCAccessCheckAuditToken\"");
             return;
         }
     });
@@ -167,6 +174,29 @@ bool IOHIDRequestAccess(IOHIDRequestType requestType) {
     
     dispatch_semaphore_wait(semaphore, DISPATCH_TIME_FOREVER);
     dispatch_release(semaphore);
+    
+exit:
+    return result;
+}
+
+bool IOHIDAccessCheckAuditToken(IOHIDRequestType requestType, audit_token_t token) {
+    bool result = false;
+    CFStringRef request = NULL;
+    
+    if(!(__loadTCCFramework() && _checkAuditTokenFunc)) {
+        //if TCC framework isn't present, bypass the performed check
+        return true;
+    }
+    
+    if (requestType == kIOHIDRequestTypePostEvent) {
+        request = CFSTR("kTCCServicePostEvent");
+    } else if (requestType == kIOHIDRequestTypeListenEvent) {
+        request = CFSTR("kTCCServiceListenEvent");
+    }
+    
+    require(request, exit);
+    
+    result = _checkAuditTokenFunc(request, token, NULL);
     
 exit:
     return result;
@@ -241,23 +271,32 @@ static void _LOGIOHIDPostEventCaller(void)
 {
     // This will return bundle re for executable bundle
     // eg App calling post event
-    CFBundleRef appBundleRef = CFBundleGetMainBundle();
-    CFStringRef appBundleName = NULL;
+    static dispatch_once_t hidAnalyticsSetup;
+   
     
-    if (appBundleRef) {
-        appBundleName = CFBundleGetValueForInfoDictionaryKey(appBundleRef, CFSTR("CFBundleIdentifier"));
-    }
-    
-    //Log call to message tracer
-    if (!appBundleName) {
-        return;
-    }
-    
-    
-    msgtracer_log_with_keys("com.apple.iokituser.hid.iohidpostevent", ASL_LEVEL_NOTICE,
-                            kMsgTracerKeySignature, CFStringGetCStringPtr(appBundleName, kCFStringEncodingASCII),
-                            kMsgTracerKeySummarize, "YES",
-                            NULL);
+    dispatch_once(&hidAnalyticsSetup, ^{
+        CFBundleRef appBundleRef = CFBundleGetMainBundle();
+        CFStringRef appBundleName = NULL;
+        
+        if (appBundleRef) {
+            appBundleName = CFBundleGetValueForInfoDictionaryKey(appBundleRef, CFSTR("CFBundleIdentifier"));
+        }
+        
+        if (!appBundleName) {
+            return;
+        }
+
+        CFTypeRef hidAnalyticsEvent = IOHIDAnalyticsEventCreate(CFSTR("com.apple.iokituser.hid.iohidpostevent"), NULL);
+        if (!hidAnalyticsEvent) {
+            os_log_error(_IOHIDLog(), "Failed to create HID analytics event for IOHIDPostEvent");
+            return;
+        }
+        IOHIDAnalyticsEventAddField(hidAnalyticsEvent, CFSTR("AppBundleName"));
+        IOHIDAnalyticsEventActivate(hidAnalyticsEvent);
+        IOHIDAnalyticsEventSetStringValueForField(hidAnalyticsEvent, CFSTR("AppBundleName"), appBundleName);
+        IOHIDAnalyticsEventCancel(hidAnalyticsEvent);
+        CFRelease(hidAnalyticsEvent);
+    });
 }
 #endif //TARGET_OS_OSX
 
