@@ -15,6 +15,10 @@ CF_IMPLICIT_BRIDGING_ENABLED
 
 typedef void (*IOHIDServiceClientCallback)(void* target, void* refcon, IOHIDServiceClientRef service);
 
+CF_EXPORT
+void IOHIDServiceClientRegisterRemovalCallback(IOHIDServiceClientRef service, IOHIDServiceClientCallback callback,
+                                              void * _Nullable target, void * _Nullable refcon);
+
 typedef void (^IOHIDServiceClientBlock)(void* target, void* refcon, IOHIDServiceClientRef service);
 
 typedef struct __IOHIDVirtualServiceClientCallbacksV2 IOHIDVirtualServiceClientCallbacksV2;
