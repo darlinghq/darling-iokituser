@@ -730,3 +730,9 @@ void IOHIDEventSystemClientUnscheduleWithRunLoop(IOHIDEventSystemClientRef clien
 	__IOHIDServiceDeliveryStop(manager, delivery);
 	CFRelease(manager);
 }
+
+// Stub: does nothing; behaviour not established (the signature is not declared). No event system is reachable to dispatch to.
+
+void IOHIDEventSystemClientDispatchEvent(void) {
+	DARLING_STUB_LOG;
+};

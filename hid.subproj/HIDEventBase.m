@@ -82,6 +82,14 @@ static IOFixed scrollAxisToFixed(IOHIDFloat value)
     return _event.eventData ? _event.eventData->options : 0;
 }
 
+- (void)setEventFlags:(IOOptionBits)flags
+{
+    if (!_event.eventData)
+        return;
+    _event.options = flags;
+    _event.eventData->options = flags;
+}
+
 - (IOHIDEventType)eventType
 {
     return _event.eventData ? _event.eventData->type : kIOHIDEventTypeNULL;
