@@ -41,6 +41,8 @@ void IOHIDEventSystemClientUnregisterEventCallback(IOHIDEventSystemClientRef cli
 typedef boolean_t (*IOHIDEventFilterCallback)(void *target, void *refcon, void *sender, IOHIDEventRef event);
 void IOHIDEventSystemClientRegisterEventFilterCallback(IOHIDEventSystemClientRef client,
 	IOHIDEventFilterCallback callback, void *target, void *refcon);
+void IOHIDEventSystemClientRegisterEventFilterCallbackWithPriority(IOHIDEventSystemClientRef client,
+	int32_t priority, IOHIDEventFilterCallback callback, void *target, void *refcon);
 void IOHIDEventSystemClientUnregisterEventFilterCallback(IOHIDEventSystemClientRef client,
 	IOHIDEventFilterCallback callback, void *target, void *refcon);
 
