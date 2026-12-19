@@ -21,7 +21,13 @@
  * @APPLE_LICENSE_HEADER_END@
  */
 
+#ifndef _IOKIT_IOKITLIBPRIVATE_H
+#define _IOKIT_IOKITLIBPRIVATE_H
+
+#include <sys/cdefs.h>
 #include <CoreFoundation/CFMachPort.h>
+
+__BEGIN_DECLS
 
 #if !__has_feature(objc_arc)
 struct IONotificationPort
@@ -103,3 +109,36 @@ _IOObjectCopyClass(
 	uint64_t        options);
 
 
+/* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+
+/*
+ * IOKit.framework versions of the API's in IOService.iig
+ *
+ * see IOService.iig IOService::CopySystemStateNotificationService()
+ */
+kern_return_t
+IOServiceCopySystemStateNotificationService(
+        mach_port_t		masterPort,
+        io_service_t  * service);
+
+/*
+ * see IOService.iig IOService::StateNotificationItemCreate()
+ */
+kern_return_t
+IOServiceStateNotificationItemCreate(io_service_t service, CFStringRef itemName, CFDictionaryRef value);
+
+/*
+ * see IOService.iig IOService::StateNotificationItemSet()
+ */
+kern_return_t
+IOServiceStateNotificationItemSet(io_service_t service, CFStringRef itemName, CFDictionaryRef value);
+
+/*
+ * see IOService.iig IOService::StateNotificationItemCopy()
+ */
+kern_return_t
+IOServiceStateNotificationItemCopy(io_service_t service, CFStringRef itemName, CFDictionaryRef * value);
+
+__END_DECLS
+
+#endif /* ! _IOKIT_IOKITLIBPRIVATE_H */

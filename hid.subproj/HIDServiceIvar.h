@@ -8,7 +8,7 @@
 #ifndef HIDServiceIvar_h
 #define HIDServiceIvar_h
 
-#import "hidobjcbase.h"
+#import <IOKit/hidobjc/hidobjcbase.h>
 #import <CoreFoundation/CoreFoundation.h>
 #import <objc/objc.h> // for objc_object
 #include <os/lock.h>
@@ -20,12 +20,15 @@ IOHIDServiceInterface       **serviceInterface; \
 IOHIDServiceInterface2      **serviceInterface2; \
 IOCFPlugInInterface         **plugInInterface; \
 CFNumberRef                 registryID; \
+CFTypeRef                   locationID; \
+CFArrayRef                  entitlements; \
 __IOHIDServiceQueueContext  *queueContext; \
 dispatch_queue_t            dispatchQueue; \
 IONotificationPortRef       notificationPort; \
 io_object_t                 notification; \
 CFMutableSetRef             removalNotificationSet; \
 CFMutableSetRef             propertyNotificationSet; \
+CFMutableSetRef             requestTerminationNotificationSet; \
 void *                      eventTarget; \
 void *                      eventRefcon; \
 IOHIDServiceEventCallback   eventCallback; \
@@ -52,8 +55,9 @@ boolean_t                   displayIntegratedDigitizer; \
 boolean_t                   builtIn; \
 boolean_t                   inMomentumPhase; \
 boolean_t                   inDigitizerPhase; \
-boolean_t                   supportReportLatency; \
+uint8_t                     sensorControlOptions; \
 boolean_t                   hidden; \
+boolean_t                   registered; \
 boolean_t                   protectedAccess; \
 CFMutableDictionaryRef      propertyCache; \
 uint32_t                    propertyCacheHit; \
@@ -94,6 +98,7 @@ struct { \
     SEL         clientNotification; \
     SEL         copyEvent; \
     SEL         setOutputEvent; \
+    SEL         setHIDEventService; \
 } objc;
 
 typedef struct  {

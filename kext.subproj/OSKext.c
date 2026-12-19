@@ -46,8 +46,13 @@
 #include <sys/cdefs.h>
 #include <System/libkern/mkext.h>
 #include <System/libkern/kext_request_keys.h>
+#if __has_include(<libkern/OSKextLibPrivate.h>)
+/* prefer <libkern/OSKextLibPrivate.h> if host side tools SDK is new enough */
+#include <libkern/OSKextLibPrivate.h>
+#else
 #include <System/libkern/OSKextLibPrivate.h>
-#include <Kernel/mach/vm_param.h>
+#endif
+#include <mach/vm_param.h>
 #if __has_include(<prelink.h>)
 /* take prelink.h from host side tools SDK */
 #include <prelink.h>
@@ -336,6 +341,8 @@ typedef struct __OSKext {
 #define __kOSKextPrivateKPI              CFSTR("com.apple.kpi.private")
 #define __kOSKextKasanKPI                CFSTR("com.apple.kpi.kasan")
 #define __kOSKextKasanKPIVersion         CFSTR("8.0.0b1")
+#define __kOSKextKcovKPI                 CFSTR("com.apple.kpi.kcov")
+#define __kOSKextKcovKPIVersion          CFSTR("8.0.0b1")
 
 /* Used when generating symbols.
  */
@@ -446,7 +453,7 @@ enum enumSegIdx {
 void __sOSKextDefaultLogFunction(
     OSKextRef       aKext,
     OSKextLogSpec   msgLogSpec,
-    const char     * format, ...);
+    const char     * format, ...) __printflike(3, 4);
 void __OSKextLogKernelMessages(
     OSKextRef aKext,
     CFTypeRef kernelMessages);
@@ -454,7 +461,7 @@ void __OSKextLogKernelMessages(
 void (*__sOSKextLogOutputFunction)(
     OSKextRef       aKext,
     OSKextLogSpec   msgLogSpec,
-    const char    * format, ...) =
+    const char    * format, ...) __printflike(3, 4) =
         &__sOSKextDefaultLogFunction;
 
 static const char * safe_mach_error_string(mach_error_t error_code);
@@ -886,7 +893,7 @@ static void __OSKextLoggingCallback(
     KXLDLogLevel        level, 
     const char        * format, 
     va_list             argList,
-    void              * user_data);
+    void              * user_data) __printflike(3, 0);
 #endif /* !IOKIT_EMBEDDED */
 
 
@@ -962,7 +969,7 @@ static CFDataRef __OSKextCreateMkext(
     Boolean             compressFlag,
     Boolean             skipLoadedFlag,
     CFDictionaryRef     loadArgsDict);
-static CFDataRef __OSKextUncompressMkext2FileData(
+static CFDataRef __OSKextCreateUncompressMkext2FileData(
     CFAllocatorRef   allocator,
     const UInt8    * buffer,
     uint32_t        compressedSize,
@@ -971,7 +978,7 @@ static CFArrayRef __OSKextCreateKextsFromMkext(
     CFAllocatorRef allocator,
     CFDataRef mkextData,
     CFURLRef  mkextURL);
-static CFDataRef __OSKextExtractMkext2FileEntry(
+static CFDataRef __OSKextCopyMkext2FileEntry(
     OSKextRef   aKext,
     CFDataRef   mkextData,
     CFNumberRef offsetNum,
@@ -1188,7 +1195,6 @@ CFStringRef __OSKextCopyExecutableRelativePath(OSKextRef aKext);
 static bool __OSKextShouldLog(
     OSKextRef        aKext,
     OSKextLogSpec    msgLogSpec);
-
 
 Boolean _isArray(CFTypeRef);
 Boolean _isDictionary(CFTypeRef);
@@ -3028,7 +3034,7 @@ void __OSKextRemoveKextFromIdentifierDict(
                 // xxx - scan through the whole array?
             }
         }
-        
+
        /* If we've emptied the array kextsWithSameID, remove it
         * from the identifier dictionary. Also, because that dictionary
         * doesn't retain values, release it explicitly.
@@ -3218,7 +3224,6 @@ CFMutableArrayRef __OSKextCreateKextsFromURL(
         }
         goto finish;
     }
-
 
    /*****
     * If anURL is not a kext bundle, then scan it as a directory
@@ -6474,6 +6479,7 @@ OSKextRef OSKextCopyContainerForPluginKext(OSKextRef aKext)
     CFBundleRef pContainerBundle   = NULL;  // must release
     CFURLRef    pluginsURL         = NULL;  // must release
     CFURLRef    checkURL           = NULL;  // must release
+    CFStringRef bundleURLLastPath  = NULL;  // must release
     char        potentialContainerPath[PATH_MAX];
     char        canonicalPath[PATH_MAX];
     char        scratchPath[PATH_MAX];
@@ -6545,9 +6551,11 @@ OSKextRef OSKextCopyContainerForPluginKext(OSKextRef aKext)
             "Failed to open CFBundle for %s.", potentialContainerPath);
         goto finish;
     }
+
+    bundleURLLastPath = CFURLCopyLastPathComponent(aKext->bundleURL);
     pluginsURL = CFBundleCopyBuiltInPlugInsURL(pContainerBundle);
     checkURL = CFURLCreateCopyAppendingPathComponent(kCFAllocatorDefault,
-        pluginsURL, CFURLCopyLastPathComponent(aKext->bundleURL), true);
+        pluginsURL, bundleURLLastPath, true);
     if (!checkURL) {
         OSKextLogMemError();
         goto finish;
@@ -6590,6 +6598,7 @@ finish:
     SAFE_RELEASE(pContainerBundle);
     SAFE_RELEASE(pluginsURL);
     SAFE_RELEASE(checkURL);
+    SAFE_RELEASE(bundleURLLastPath);
     return result;
 }
 
@@ -7042,7 +7051,7 @@ Boolean __OSKextReadExecutable(OSKextRef aKext)
             executableOffsetNum = CFDictionaryGetValue(aKext->infoDictionary,
                 CFSTR(kMKEXTExecutableKey));
             if (executableOffsetNum) {
-                aKext->mkextInfo->executable = __OSKextExtractMkext2FileEntry(
+                aKext->mkextInfo->executable = __OSKextCopyMkext2FileEntry(
                     aKext,
                     aKext->mkextInfo->mkextData,
                     executableOffsetNum,
@@ -8063,7 +8072,7 @@ Boolean __OSKextResolveDependencies(
     }
 
     /*
-     * If this is a KASan kext, implicitly link against the KASan bundle.
+     * If this is a KASan kext, implicitly link against the KASan and Kcov bundles.
      */
     if (OSKextDeclaresExecutable(aKext) && __OSKextHasSuffix(aKext, "_kasan")) {
         OSKextRef kasan_kext = OSKextGetKextWithIdentifier(__kOSKextKasanKPI);
@@ -8071,6 +8080,13 @@ Boolean __OSKextResolveDependencies(
             OSKextLog(aKext, kOSKextLogDetailLevel | kOSKextLogDependenciesFlag,
                     "%s adding implicit KASan dependency", kextPath);
             CFArrayAppendValue(aKext->loadInfo->dependencies, kasan_kext);
+        }
+
+        OSKextRef kcov_kext = OSKextGetKextWithIdentifier(__kOSKextKcovKPI);
+        if (kcov_kext) {
+            OSKextLog(aKext, kOSKextLogDetailLevel | kOSKextLogDependenciesFlag,
+                    "%s adding implicit Kcov dependency", kextPath);
+            CFArrayAppendValue(aKext->loadInfo->dependencies, kcov_kext);
         }
     }
 
@@ -8831,8 +8847,15 @@ Boolean __OSKextReadSymbolReferences(
         if ((n_type & N_TYPE) == N_UNDF) {
             char * symbol_name;
             CFStringRef cfSymbolName; // must release
-
             symbol_name = (char *)(string_list + string_index);
+
+            size_t len = ((void *)symbol_name < file_end) ? strnlen(symbol_name, file_end - (void *)symbol_name) : 0;
+            if (((void *)symbol_name + len) >= file_end) {
+                OSKextLog(aKext, kOSKextLogErrorLevel | kOSKextLogLinkFlag,
+                    "%s: internal overrun (%p, string_index: %d, file_end: %p) in executable file (%s).",
+                    kextPath, symbol_name, string_index, file_end, OSKextGetArchitecture()->name);
+                goto finish;
+            }
             cfSymbolName = CFStringCreateWithCString(kCFAllocatorDefault,
                 symbol_name, kCFStringEncodingASCII);
             if (!cfSymbolName) {
@@ -12327,7 +12350,6 @@ CFDictionaryRef OSKextCopyLoadedKextInfoByUUID(
     CFArrayRef kextIdentifiers,
     CFArrayRef infoKeys)
 {
-
     CFDictionaryRef        result        = NULL;
     OSReturn               op_result     = kOSReturnError;
     CFMutableDictionaryRef requestDict   = NULL;  // must release
@@ -12481,7 +12503,6 @@ CFDictionaryRef OSKextCopyLoadedKextInfo(
     CFArrayRef kextIdentifiers,
     CFArrayRef infoKeys)
 {
-
     CFDictionaryRef        result        = NULL;
     OSReturn               op_result     = kOSReturnError;
     CFMutableDictionaryRef requestDict   = NULL;  // must release
@@ -15265,7 +15286,7 @@ Boolean __OSKextAddToMkext(
     CFStringRef            bundlePath             = NULL;   // must release
     CFStringRef            executableRelPath       = NULL;  // must release
     char                   kextPath[PATH_MAX];
-    char                 * kextVolPath = kextPath;
+    char                 * kextVolPath = NULL;
     CFDataRef              executable             = NULL;   // must release
     CFIndex                mkextDataStartLength   = CFDataGetLength(mkextData);
     uint32_t               mkextEntryOffset;
@@ -15294,7 +15315,7 @@ Boolean __OSKextAddToMkext(
     }
 
     /*
-     * If this is a KASan kext, implicitly link against the KASan bundle.
+     * If this is a KASan kext, implicitly link against the KASan and Kcov bundles.
      * We've done this already in __OSKextResolveDependencies, but we have
      * to add the dependency to the kext's Info.plist that's sent to the kernel.
      */
@@ -15305,6 +15326,10 @@ Boolean __OSKextAddToMkext(
             CFStringRef kasanVer = (CFStringRef)CFDictionaryGetValue(depsDict, __kOSKextKasanKPI);
             if (!kasanVer) {
                 CFDictionarySetValue(depsDict, __kOSKextKasanKPI, __kOSKextKasanKPIVersion);
+            }
+            CFStringRef kcovVer = (CFStringRef)CFDictionaryGetValue(depsDict, __kOSKextKcovKPI);
+            if (!kcovVer) {
+                CFDictionarySetValue(depsDict, __kOSKextKcovKPI, __kOSKextKcovKPIVersion);
             }
         } else {
             OSKextLog(aKext, kOSKextLogErrorLevel | kOSKextLogArchiveFlag,
@@ -15627,7 +15652,7 @@ CFDataRef OSKextCreateMkext(
 
 /*********************************************************************
 *********************************************************************/
-CFDataRef __OSKextUncompressMkext2FileData(
+CFDataRef __OSKextCreateUncompressMkext2FileData(
     CFAllocatorRef   allocator,
     const UInt8    * buffer,
     uint32_t        compressedSize,
@@ -15872,7 +15897,7 @@ CFArrayRef __OSKextCreateKextsFromMkext(
         "Mkext plist full size is %u.", mkextPlistFullSize);
 
     if (mkextPlistCompressedSize) {
-        mkextPlistUncompressedData = __OSKextUncompressMkext2FileData(
+        mkextPlistUncompressedData = __OSKextCreateUncompressMkext2FileData(
             CFGetAllocator(mkextData),
             (const UInt8 *)mkextHeader + mkextPlistOffset,
             mkextPlistCompressedSize, mkextPlistFullSize);
@@ -15923,6 +15948,7 @@ CFArrayRef __OSKextCreateKextsFromMkext(
             goto finish;
         }
         CFArrayAppendValue(kexts, aKext);
+        CFRelease(aKext);
     }
 
     result = kexts;
@@ -15942,7 +15968,7 @@ finish:
 
 /*********************************************************************
 *********************************************************************/
-CFDataRef __OSKextExtractMkext2FileEntry(
+CFDataRef __OSKextCopyMkext2FileEntry(
     OSKextRef   aKext,
     CFDataRef   mkextData,
     CFNumberRef offsetNum,
@@ -15985,7 +16011,7 @@ CFDataRef __OSKextExtractMkext2FileEntry(
     fullSize = OSSwapBigToHostInt32(fileEntry->full_size);
     compressedSize = OSSwapBigToHostInt32(fileEntry->compressed_size);
     if (compressedSize) {
-        result = __OSKextUncompressMkext2FileData(CFGetAllocator(aKext),
+        result = __OSKextCreateUncompressMkext2FileData(CFGetAllocator(aKext),
             fileEntry->data,
             compressedSize, fullSize);
         if (!result) {
@@ -16990,6 +17016,11 @@ finish:
     return result;
 }
 
+struct _macho_section_size_accumulator_context {
+    struct max_data *md;
+    OSKextRef aKext;
+};
+
 static macho_seek_result
 _macho_section_size_accumulator(struct load_command *lc, const void * file_end __unused, uint8_t swap __unused, void *user_data) {
     struct segment_command_64 *seg;
@@ -16998,8 +17029,10 @@ _macho_section_size_accumulator(struct load_command *lc, const void * file_end _
     uint64_t max_off = 0;
     struct max_data *md;
     enum enumSegIdx segIndex;
+    OSKextRef aKext;
 
-    md = (struct max_data *)user_data;
+    md = ((struct _macho_section_size_accumulator_context *)user_data)->md;
+    aKext = ((struct _macho_section_size_accumulator_context *)user_data)->aKext;
 
     //kcgen_verboseLog("md %p lc->cmd %x cmdSize %x", md, lc->cmd, lc->cmdsize);
 
@@ -17015,7 +17048,13 @@ _macho_section_size_accumulator(struct load_command *lc, const void * file_end _
             //kcgen_verboseLog("sec %d (%s %s) addr %llx size %llx start_off %llx end_off %llx max_off %llx", i, sec->segname, sec->sectname, sec->addr, sec->size, start_off, end_off, max_off);
             sec = (struct section_64 *)((char *)sec + sizeof(struct section_64));
         }
-        assert(getSegIndex(seg->segname, &segIndex));
+        if (!getSegIndex(seg->segname, &segIndex)) {
+            OSKextLog(aKext,
+                      kOSKextLogErrorLevel | kOSKextLogGeneralFlag,
+                      "Invalid/Unknown segment: %s <%s %d>",
+                      seg->segname, __func__, __LINE__);
+            abort();
+        }
         assert(segIndex < SEG_IDX_COUNT);
 
         md->seg_data[segIndex].vmaddr  = seg->vmaddr;
@@ -17033,6 +17072,10 @@ static void __OSKextGetEffectiveSegmentSizes(OSKextRef kext, struct max_data *md
     CFDataRef kextExecutable = NULL;
     struct mach_header *hdr;
     void *file_end;
+    struct _macho_section_size_accumulator_context context = {
+        .md = md,
+        .aKext = kext,
+    };
 
     kextExecutable = OSKextCopyExecutableForArchitecture(kext,
                         OSKextGetArchitecture());
@@ -17042,7 +17085,7 @@ static void __OSKextGetEffectiveSegmentSizes(OSKextRef kext, struct max_data *md
     hdr = (struct mach_header *)CFDataGetBytePtr(kextExecutable);
     file_end = (char *)hdr + CFDataGetLength(kextExecutable);
     
-    macho_scan_load_commands(hdr, file_end, _macho_section_size_accumulator, md);
+    macho_scan_load_commands(hdr, file_end, _macho_section_size_accumulator, &context);
 
     CFRelease(kextExecutable);
 }
@@ -18998,6 +19041,7 @@ static CFDataRef __OSKextCreatePrelinkInfoDictionary(
         CFDictionarySetValue(prelinkInfoDict,
                              CFSTR(kPrelinkLinkKASLROffsetsKey),
                              kaslrOffsetsData);
+        CFRelease(kaslrOffsetsData);
         free(myPackedOffsets);
     }
 
@@ -20328,7 +20372,6 @@ static bool __OSKextShouldLog(
     return logSpecMatch(msgLogSpec, __sUserLogFilter);
 }
 
-
 /*********************************************************************
 *********************************************************************/
 void OSKextLog(
@@ -20604,7 +20647,8 @@ __unused static void __OSKextShowPLKInfo(plkInfo *info)
         uint64_t fileoff = filebase + vmoff;
         uint64_t vmsize = getKCPlkSegVMSize(info, segIdx);
 
-        OSKextLog(NULL, "plk_%s: vmaddr %p vmsize %llu fileoff %llu next_fileoff %llu filesize %llu",
+        OSKextLog(NULL, kOSKextLogErrorLevel | kOSKextLogArchiveFlag,
+                  "plk_%s: vmaddr 0x%qx vmsize %llu fileoff %llu next_fileoff %llu filesize %llu",
                   segIdxToName(segIdx), vmbase, vmsize, filebase, fileoff, vmsize );
     }
 

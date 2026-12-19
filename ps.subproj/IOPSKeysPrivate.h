@@ -69,6 +69,23 @@
  */
 #define kIOPSPlayChargingChimeKey     "Play Charging Chime"
 
+#define kIOPSDateOfFirstUse         "Date of first use"
+#define kIOPSDateOfManufacture      "Date of manufacture"
+#define kIOPSCycleCount             "Cycle count"
+
+/*
+ * These are the extracted parameters from the trusted battery nonce.
+ * Devices that support trusted battery data will have this data published.
+ */
+#define kIOPSTrustedBatteryData             "Trusted Battery Data"
+#define kIOPSTrustedMaximumCapacity         "Trusted Maximum Capacity"
+#define kIOPSTrustedCycleCount              "Trusted Cycle Count"
+#define kIOPSTrustedLifetimeMaxWRdc         "Trusted LifeTime Max WRdc"
+#define kIOPSTrustedDateOfFirstUse          "Trusted Date Of First Use"
+#define kIOPSTrustedTimeStamp               "Trusted Data Timestamp"
+#define kIOPSTrustedDataEnabled             "Trusted Data Enabled"
+#define kIOPSTrustedDataFailedCount         "Trusted Data Failed Count"
+#define kIOPSTrustedDataFailedTimestamp     "Trusted Data Failed Timestamp"
 
 /*
  * kIOPSAccessoryIdentifierKey -
@@ -124,6 +141,17 @@
 #define kIOPSPartIdentifierCase         "Case"
 #define kIOPSPartIdentifierSingle       "Single"
 #define kIOPSPartIdentifierOther        "Other"
+#define kIOPSPartIdentifierCombined     "Combined"
+
+/*
+ * kIOPSCombinedPartsKey -
+ * reports batteries that considered a combined PowerSource.
+ * 
+ * The corresponding value array contains dictionaries that detail each individual PowerSource
+ * contributing to the combined power source. This feature is used for some accessories that have
+ * parts with identical/similar-enough batteries that they are considered to have one battery.
+ */
+#define kIOPSCombinedPartsKey		    "Combined Parts"
 
 /* Internal transport types */
 #define kIOPSAIDTransportType                   "AID"

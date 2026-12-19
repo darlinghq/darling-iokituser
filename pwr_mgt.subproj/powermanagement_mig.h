@@ -81,10 +81,16 @@ enum {
 
 #define kAssertionCreateMsg         "assertionCreate"
 #define kAssertionReleaseMsg        "assertionRelease"
+
 #define kAssertionPropertiesMsg     "assertionProperties"
 #define kAssertionCheckMsg          "assertionCheck"
 #define kAssertionTimeoutMsg        "assertionTimeout"
 #define kAssertionSetStateMsg       "assertionSetState"
+#define kAssertionCopyActivityUpdateMsg "assertionCopyActivityUpdate"
+#define kAssertionUpdateActivityMsg     "assertionUpdateActivity"
+#define kAssertionUpdateActivesMsg      "assertionUpdateActives"
+#define kAssertionUpdateCategoryPolicyMsg "assertionUpdateCategoryPolicy"
+
 
 #define kAssertionDetailsKey        "assertionDictonary"
 #define kAssertionIdKey             "assertionId"
@@ -92,6 +98,16 @@ enum {
 #define kAssertionEnTrIntensityKey  "EnTrIntensity"
 #define kAssertionCheckTokenKey     "assertionCheckToken"
 #define kAssertionCheckCountKey     "assertionCheckCount"
+#define kAssertionActivityLogKey    "assertionActivityLog"
+#define kAssertionWasCoalesced      "assertionWasCoalesced"
+#define kAssertionInitialConnKey    "assertionInitialConnection"
+#define kAssertionFeatureSupportKey  "assertionFeatureSupported"
+#define kAssertionAsyncOffloadDelay "assertionAsyncOffloadDelay"
+#define kAssertionCopyActivityUpdateRefCntKey "assertionActivityUpdateRefCnt"
+#define kAssertionCopyActivityUpdateOverflowKey "assertionActivityUpdateOverflow"
+#define kAssertionCopyActivityUpdateDataKey     "assertionActivityUpdateData"
+#define kAssertionCopyActivityUpdateProcessListKey "assertionActivityUpdateProcessList"
+#define kAssertionCopyActiveAsyncAssertionsKey      "assertionActiveAsyncByProcess"
 
 #define kPSAdapterDetails           "adapterDetails"
 
@@ -100,5 +116,4 @@ enum {
 #define kInactivityWindowDuration   "inactivityWindowDuration"
 #define kStandbyAccelerationDelay   "standbyAccelerationDelay"
 
-
-#endif
+#endif // _powermanagement_mig_h_

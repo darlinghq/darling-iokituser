@@ -178,10 +178,17 @@ AVAILABLE_MAC_OS_X_VERSION_10_5_AND_LATER;
 
 /*!
 	@function   IOHIDTransactionScheduleWithRunLoop
-	@abstract   Schedules transaction with run loop.
-    @discussion Formally associates transaction with client's run loop. 
-                Scheduling this transaction with the run loop is necessary 
-                before making use of any asynchronous APIs.
+	@abstract   DEPRECATED - Schedules transaction with run loop.
+    @discussion This function is deprecated and should no longer be used. 
+                Formally associates transaction with client's run loop. 
+                Scheduling the transaction with a run loop is not required for 
+                asynchronous behavior, however the underlying IOHIDDevice must 
+                be properly scheduled for the transaction to function correctly.
+                The transaction will inherit the same run loop configuration as 
+                its associated device. If a different run loop is explicitly 
+                specified for the transaction, transaction callbacks may fire on
+                either the specified run loop or the device's run loop, which
+                can lead to unpredictable behavior.
     @param      transaction IOHIDTransaction object to be modified.
     @param      runLoop RunLoop to be used when scheduling any asynchronous 
                 activity.
@@ -193,11 +200,11 @@ void IOHIDTransactionScheduleWithRunLoop(
                                 IOHIDTransactionRef             transaction, 
                                 CFRunLoopRef                    runLoop, 
                                 CFStringRef                     runLoopMode)
-AVAILABLE_MAC_OS_X_VERSION_10_5_AND_LATER;
+__deprecated_msg("Avoid - inherits device's scheduling context, explicit scheduling causes unpredictable behavior");
 
 /*!
 	@function   IOHIDTransactionUnscheduleFromRunLoop
-	@abstract   Unschedules transaction with run loop.
+	@abstract   DEPRECATED Unschedules transaction with run loop.
     @discussion Formally disassociates transaction with client's run loop.
     @param      transaction IOHIDTransaction object to be modified.
     @param      runLoop RunLoop to be used when scheduling any asynchronous 
@@ -210,7 +217,7 @@ void IOHIDTransactionUnscheduleFromRunLoop(
                                 IOHIDTransactionRef             transaction, 
                                 CFRunLoopRef                    runLoop, 
                                 CFStringRef                     runLoopMode)
-AVAILABLE_MAC_OS_X_VERSION_10_5_AND_LATER;
+__deprecated_msg("Avoid - inherits device's scheduling context, explicit scheduling causes unpredictable behavior");
 
 /*!
 	@function   IOHIDTransactionSetValue
@@ -257,13 +264,8 @@ IOHIDValueRef _Nullable IOHIDTransactionGetValue(
 AVAILABLE_MAC_OS_X_VERSION_10_5_AND_LATER;
        
 /*!
-	@function   IOHIDTransactionCommit
-	@abstract   Synchronously commits element transaction to the device.
-    @discussion In regards to kIOHIDTransactionDirectionTypeOutput direction, 
-                default element values will be used if element values are not 
-                set.  If neither are set, that element will be omitted from the 
-                commit. After a transaction is committed, transaction element 
-                values will be cleared and default values preserved.
+    @function   IOHIDTransactionCommit
+    @abstract   Synchronously commits element transaction to the device.
     @param      transaction IOHIDTransaction object to be modified.
     @result     Returns kIOReturnSuccess if successful or a kern_return_t if 
                 unsuccessful.
@@ -274,20 +276,14 @@ IOReturn IOHIDTransactionCommit(
 AVAILABLE_MAC_OS_X_VERSION_10_5_AND_LATER;
                                 
 /*!
-	@function   IOHIDTransactionCommitWithCallback
-	@abstract   Commits element transaction to the device.
-    @discussion In regards to kIOHIDTransactionDirectionTypeOutput direction, 
-                default element values will be used if element values are not 
-                set.  If neither are set, that element will be omitted from the 
-                commit. After a transaction is committed, transaction element 
-                values will be cleared and default values preserved.
-                <br>
-                <b>Note:</b> It is possible for elements from different reports
+    @function   IOHIDTransactionCommitWithCallback
+    @abstract   Asynchronously commits element transaction to the device.
+    @discussion It is possible for elements from different reports
                 to be present in a given transaction causing a commit to
                 transcend multiple reports. Keep this in mind when setting a 
                 appropriate timeout.
     @param      transaction IOHIDTransaction object to be modified.
-    @param      timeout Timeout for issuing the transaction.
+    @param      timeout Timeout in milliseconds for the transaction.
     @param      callback Callback of type IOHIDCallback to be used when 
                 transaction has been completed.  If null, this method will 
                 behave synchronously.
