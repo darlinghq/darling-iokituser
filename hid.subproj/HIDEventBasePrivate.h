@@ -18,6 +18,7 @@
                               options:(uint32_t)options;
 - (double)doubleValueForField:(IOHIDEventField)field;
 - (IOOptionBits)eventFlags;
+- (void)setEventFlags:(IOOptionBits)flags;
 - (IOHIDEventType)eventType;
 - (uint64_t)eventTimeStamp;
 - (IOHIDEventSenderID)eventSenderID;
