@@ -31,6 +31,7 @@ struct ScrollResult {
     dispatch_semaphore_t filtered;
     atomic_uint axes;
     atomic_uint eventCount;
+    atomic_uint lowerPriorityCount;
 };
 
 static void receivedEvent(void *target, void *refcon, void *sender, IOHIDEventRef event)
@@ -70,6 +71,16 @@ static boolean_t filterWheel(void *target, void *refcon, void *sender, IOHIDEven
     return false;
 }
 
+static boolean_t observeFilteredWheel(void *target, void *refcon, void *sender, IOHIDEventRef event)
+{
+    struct ScrollResult *result = target;
+    if (dispatch_get_specific(&queueKey) == &queueKey && sender &&
+        IOHIDEventGetType(event) == kIOHIDEventTypeScroll &&
+        IOHIDEventGetDoubleValue(event, kIOHIDEventFieldScrollX) != 0)
+        atomic_fetch_add(&result->lowerPriorityCount, 1);
+    return false;
+}
+
 int main(void)
 {
     CFMutableDictionaryRef matching = IOServiceMatching(kIOHIDDeviceKey);
@@ -94,6 +105,7 @@ int main(void)
     struct ScrollResult *context = &result;
     atomic_init(&result.axes, 0);
     atomic_init(&result.eventCount, 0);
+    atomic_init(&result.lowerPriorityCount, 0);
     io_connect_t feed = IO_OBJECT_NULL;
     if (IORegistryEntryGetRegistryEntryID(service, &result.expectedID) != KERN_SUCCESS ||
         IOServiceOpen(service, mach_task_self(), virtualFeedConnection, &feed) != KERN_SUCCESS) {
@@ -116,7 +128,8 @@ int main(void)
     IOHIDEventSystemClientScheduleWithDispatchQueue(client, queue);
     dispatch_sync(queue, ^{
         IOHIDEventSystemClientRegisterEventCallback(client, receivedEvent, context, NULL);
-        IOHIDEventSystemClientRegisterEventFilterCallback(client, filterWheel, context, NULL);
+        IOHIDEventSystemClientRegisterEventFilterCallback(client, observeFilteredWheel, context, NULL);
+        IOHIDEventSystemClientRegisterEventFilterCallbackWithPriority(client, INT32_MAX, filterWheel, context, NULL);
     });
 
     const struct FeedValue filteredWheel = { kHIDPage_Consumer, kHIDUsage_Csmr_ACPan, 6 };
@@ -129,7 +142,8 @@ int main(void)
         IOHIDEventSystemClientUnregisterEventFilterCallback(client, filterWheel, context, NULL);
     });
     unsigned int observedBeforeUnregister = atomic_load(&result.eventCount);
-    bool filtered = filterCalled && observedBeforeUnregister == 0;
+    unsigned int lowerBeforeUnregister = atomic_load(&result.lowerPriorityCount);
+    bool filtered = filterCalled && observedBeforeUnregister == 0 && lowerBeforeUnregister == 0;
 
     const struct FeedValue wheel[] = {
         { kHIDPage_GenericDesktop, kHIDUsage_GD_Wheel, 3 },
@@ -139,8 +153,10 @@ int main(void)
     bool passed = posted == KERN_SUCCESS &&
         dispatch_semaphore_wait(result.received, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0;
     dispatch_sync(queue, ^{
+        IOHIDEventSystemClientUnregisterEventFilterCallback(client, observeFilteredWheel, context, NULL);
         IOHIDEventSystemClientUnregisterEventCallback(client, receivedEvent, context, NULL);
     });
+    bool deliveredToLower = atomic_load(&result.lowerPriorityCount) == 1;
     IOHIDEventSystemClientCancel(client);
     dispatch_sync(queue, ^{});
     CFRelease(client);
@@ -153,11 +169,11 @@ int main(void)
         fprintf(stderr, "FAIL: filter report returned %#x, filter called %d, observers called %u\n",
             filterPost, filterCalled, observedBeforeUnregister);
     }
-    if (!passed) {
+    if (!passed || !deliveredToLower) {
         fprintf(stderr, "FAIL: unfiltered report returned %#x, validated axes %#x\n",
             posted, atomic_load(&result.axes));
     }
-    if (passed && filtered)
+    if (passed && filtered && deliveredToLower)
         puts("PASS: HID wheel filters and callbacks");
-    return passed && filtered ? 0 : 1;
+    return passed && filtered && deliveredToLower ? 0 : 1;
 }
