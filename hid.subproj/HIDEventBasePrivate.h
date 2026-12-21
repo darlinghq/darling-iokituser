@@ -17,6 +17,9 @@
                             timestamp:(uint64_t)timestamp
                               options:(uint32_t)options;
 - (double)doubleValueForField:(IOHIDEventField)field;
+- (CFIndex)darling_integerValueForField:(IOHIDEventField)field;
+- (void)darling_setDoubleValue:(double)value forField:(IOHIDEventField)field;
+- (void)darling_setIntegerValue:(CFIndex)value forField:(IOHIDEventField)field;
 - (IOOptionBits)eventFlags;
 - (void)setEventFlags:(IOOptionBits)flags;
 - (IOHIDEventType)eventType;
