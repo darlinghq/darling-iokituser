@@ -5,20 +5,20 @@
 #import <Foundation/Foundation.h>
 #import <IOKit/hid/IOHIDEvent.h>
 #import <IOKit/hid/IOHIDEventData.h>
+#import <IOKit/hid/IOHIDEventPrivate.h>
 #import "../hid.subproj/HIDEventBasePrivate.h"
 #include <math.h>
 #include <stdio.h>
 
 // Exported by IOKit, but declared in none of its headers.
-extern IOHIDEventRef IOHIDEventCreate(CFAllocatorRef allocator, CFIndex dataSize, IOHIDEventType type,
-    uint64_t timeStamp, IOOptionBits options);
+extern IOHIDEventRef IOHIDEventCreate(CFAllocatorRef allocator, IOHIDEventType type, uint64_t timeStamp,
+    IOOptionBits options);
 
 int main(void)
 {
     @autoreleasepool {
         IOHIDEventRef scroll = IOHIDEventCreateScrollEvent(kCFAllocatorDefault, 1, 0, 0, 0, 0);
-        IOHIDEventRef keyboard = IOHIDEventCreate(kCFAllocatorDefault,
-            sizeof(__IOHIDKeyboardEventData), kIOHIDEventTypeKeyboard, 1, 0);
+        IOHIDEventRef keyboard = IOHIDEventCreate(kCFAllocatorDefault, kIOHIDEventTypeKeyboard, 1, 0);
         HIDEvent *shortEvent = [[HIDEvent alloc] initWithSize:sizeof(IOHIDEventData)
             type:kIOHIDEventTypeScroll timestamp:0 options:0];
         if (!scroll || !keyboard || !shortEvent)
@@ -33,11 +33,19 @@ int main(void)
         IOHIDEventSetIntegerValue(keyboard, kIOHIDEventFieldKeyboardClickSpeed, 3);
         IOHIDEventSetIntegerValue(keyboard, kIOHIDEventFieldKeyboardStickyKeyPhase, 5);
 
+        // G-XM03: the type and the timestamp of the public creator.
+        BOOL created = IOHIDEventGetType(keyboard) == kIOHIDEventTypeKeyboard;
+        IOHIDEventRef stamped = IOHIDEventCreate(kCFAllocatorDefault, kIOHIDEventTypeScroll, 0x1122334455ULL, 0);
+        created = created && stamped && IOHIDEventGetType(stamped) == kIOHIDEventTypeScroll &&
+            IOHIDEventGetTimeStamp(stamped) == 0x1122334455ULL;
+        if (stamped)
+            CFRelease(stamped);
+
         // VendorDefined data is a CFIndex after the struct: it needs 8 bytes of payload.
         BOOL payloads = YES;
         const CFIndex lengths[] = { 0, 7, 8 };
         for (int i = 0; i < 3; i++) {
-            IOHIDEventRef vendor = IOHIDEventCreate(kCFAllocatorDefault,
+            IOHIDEventRef vendor = _IOHIDEventCreate(kCFAllocatorDefault,
                 sizeof(__IOHIDVendorDefinedEventData) + lengths[i], kIOHIDEventTypeVendorDefined, 1, 0);
             IOHIDEventSetIntegerValue(vendor, kIOHIDEventFieldVendorDefinedData, 42);
             payloads = payloads && IOHIDEventGetIntegerValue(vendor, kIOHIDEventFieldVendorDefinedData) ==
@@ -58,8 +66,7 @@ int main(void)
 
         // Integer reads of a double member give 0 for NaN. A bool member is true for any nonzero
         // integer, also one whose low 32 bits are zero.
-        IOHIDEventRef light = IOHIDEventCreate(kCFAllocatorDefault,
-            sizeof(__IOHIDAmbientLightSensorEventData), kIOHIDEventTypeAmbientLightSensor, 1, 0);
+        IOHIDEventRef light = IOHIDEventCreate(kCFAllocatorDefault, kIOHIDEventTypeAmbientLightSensor, 1, 0);
         IOHIDEventSetDoubleValue(light, kIOHIDEventFieldAmbientLightColorComponent0, NAN);
         saturates = saturates &&
             IOHIDEventGetIntegerValue(light, kIOHIDEventFieldAmbientLightColorComponent0) == 0;
@@ -77,7 +84,7 @@ int main(void)
         IOHIDEventSetIntegerValue(nullEvent, kIOHIDEventFieldScrollX, 1);
         IOHIDEventSetDoubleValue(nullEvent, kIOHIDEventFieldScrollX, 1);
 
-        BOOL passes = payloads && saturates &&
+        BOOL passes = created && payloads && saturates &&
             IOHIDEventGetIntegerValue(keyboard, kIOHIDEventFieldKeyboardClickSpeed) == 3 &&
             IOHIDEventGetIntegerValue(keyboard, kIOHIDEventFieldKeyboardStickyKeyPhase) == 5 &&
             IOHIDEventGetDoubleValue(scroll, kIOHIDEventFieldScrollX) == -2.5 &&

@@ -61,10 +61,17 @@ void IOHIDEventSetPhase(IOHIDEventRef event, IOHIDEventPhaseBits phase)
     IOHIDEventSetEventFlags(event, flags);
 }
 
-// Creates an event with a zeroed data area of the given size, as the private _IOHIDEventCreate does.
-IOHIDEventRef IOHIDEventCreate(CFAllocatorRef allocator, CFIndex dataSize, IOHIDEventType type,
-    uint64_t timeStamp, IOOptionBits options)
+// QUIRK: the arguments are the type, the timestamp and the options; the size of the zeroed data follows
+// from the type. Not in the public headers. Evidence: guest probe G-XM03 of Apple's IOKit (types 3 and 6).
+// Type 64 returns NULL there too (G-XM03); NULL for every type the headers give no size for is our choice.
+// Test: tests/hid-event-setters.m.
+IOHIDEventRef IOHIDEventCreate(CFAllocatorRef allocator, IOHIDEventType type, uint64_t timeStamp,
+    IOOptionBits options)
 {
+    size_t dataSize = 0;
+    IOHIDEventGetSize(type, dataSize);
+    if (!dataSize)
+        return NULL;
     return _IOHIDEventCreate(allocator, dataSize, type, timeStamp, options);
 }
 
