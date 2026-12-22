@@ -24,7 +24,9 @@
 
 #include <IOKit/IOCFPlugIn.h>
 #include <IOKit/kext/OSKext.h>
+#ifndef DARLING_NO_OS_LOG
 #include <os/log.h>
+#endif
 
 
 // Inited by class IOCFPlugInIniter
@@ -34,6 +36,9 @@ CFUUIDRef gIOCFPlugInInterfaceID = NULL;
 //------------------------------------------------------------------------------
 // __IOMIGMachPortLog
 //------------------------------------------------------------------------------
+#ifdef DARLING_NO_OS_LOG // the ppc slice has neither os_log nor libdispatch
+#define os_log_error(log, ...) ((void)0)
+#else
 os_log_t __IOCFPlugInLog()
 {
     static os_log_t log;
@@ -43,6 +48,7 @@ os_log_t __IOCFPlugInLog()
     });
     return log;
 }
+#endif
 
 
 typedef struct LookUUIDContextStruct {

@@ -74,3 +74,91 @@ void IOHIDEventGetVendorDefinedData(IOHIDEventRef event, uint8_t** data, CFIndex
 IOHIDEventScrollMomentumBits IOHIDEventGetScrollMomentum(IOHIDEventRef event) {
 	return 0;
 };
+
+// Stub: returns NULL; behaviour not established. The signatures are not published here, so the functions take no declared arguments.
+
+
+void * IOHIDEventCreateButtonEvent(void) {
+	DARLING_STUB_LOG;
+	return NULL;
+};
+
+void * IOHIDEventCreateDigitizerFingerEvent(void) {
+	DARLING_STUB_LOG;
+	return NULL;
+};
+
+void * IOHIDEventCreateDockSwipeEvent(void) {
+	DARLING_STUB_LOG;
+	return NULL;
+};
+
+void * IOHIDEventCreateForceEvent(void) {
+	DARLING_STUB_LOG;
+	return NULL;
+};
+
+void * IOHIDEventCreateGameControllerEvent(void) {
+	DARLING_STUB_LOG;
+	return NULL;
+};
+
+void * IOHIDEventCreateKeyboardEvent(void) {
+	DARLING_STUB_LOG;
+	return NULL;
+};
+
+void * IOHIDEventCreateMouseEvent(void) {
+	DARLING_STUB_LOG;
+	return NULL;
+};
+
+void * IOHIDEventCreateQuaternionOrientationEvent(void) {
+	DARLING_STUB_LOG;
+	return NULL;
+};
+
+void * IOHIDEventCreateRelativePointerEvent(void) {
+	DARLING_STUB_LOG;
+	return NULL;
+};
+
+void * IOHIDEventCreateRotationEvent(void) {
+	DARLING_STUB_LOG;
+	return NULL;
+};
+
+void * IOHIDEventCreateScaleEvent(void) {
+	DARLING_STUB_LOG;
+	return NULL;
+};
+
+void * IOHIDEventCreateTranslationEvent(void) {
+	DARLING_STUB_LOG;
+	return NULL;
+};
+
+void * IOHIDEventCreateVelocityEvent(void) {
+	DARLING_STUB_LOG;
+	return NULL;
+};
+
+// Stub: does nothing; behaviour not established (as above, the signatures are not declared).
+
+void IOHIDEventSetDoubleValue(void) {
+	DARLING_STUB_LOG;
+};
+
+
+void IOHIDEventSetFloatValue(void) {
+	DARLING_STUB_LOG;
+};
+
+void IOHIDEventSetIntegerValue(void) {
+	DARLING_STUB_LOG;
+};
+
+
+void IOHIDEventSetScrollMomentum(void) {
+	DARLING_STUB_LOG;
+};

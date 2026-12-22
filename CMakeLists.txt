@@ -100,6 +100,8 @@ set(iokit_sources
 	# and display_port.subproj/{IODPPort,IODPHDMIController}.c include <IOKit/display_port/…> and
 	# the private IOAVLib{Private,Util}.h. None of those exist in the published IOKitUser tree or
 	# anywhere else in Darling, and Apple's own open-source build cannot compile them either.
+	# hid.subproj/IOHIDEventLegacySupport.c needs the IOHID*LegacyEventData types, which Apple does
+	# not publish either; nothing here calls it.
 	hid.subproj/HIDConnectionBase.m
 	hid.subproj/HIDDeviceBase.m
 	hid.subproj/HIDElementBase.m
@@ -116,7 +118,6 @@ set(iokit_sources
 	hid.subproj/IOHIDElementObjc.m
 	hid.subproj/IOHIDEvent.c
 	hid.subproj/IOHIDEventObjc.m
-	hid.subproj/IOHIDEventLegacySupport.c
 	hid.subproj/IOHIDEventQueue.c
 	hid.subproj/IOHIDEventServer.c
 	hid.subproj/IOHIDEventSystem.c

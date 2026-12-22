@@ -65,6 +65,27 @@ IOHIDEventPhaseBits IOHIDEventGetPhase(IOHIDEventRef event)
         kIOHIDEventEventPhaseMask;
 }
 
+void IOHIDEventSetEventFlags(IOHIDEventRef event, IOOptionBits flags)
+{
+    [(__bridge HIDEvent *)event setEventFlags:flags];
+}
+
+void IOHIDEventSetPhase(IOHIDEventRef event, IOHIDEventPhaseBits phase)
+{
+    IOOptionBits flags = IOHIDEventGetEventFlags(event);
+
+    flags &= ~((IOOptionBits)kIOHIDEventEventPhaseMask << kIOHIDEventEventOptionPhaseShift);
+    flags |= ((IOOptionBits)phase & kIOHIDEventEventPhaseMask) << kIOHIDEventEventOptionPhaseShift;
+    IOHIDEventSetEventFlags(event, flags);
+}
+
+// Creates an event with a zeroed data area of the given size, as the private _IOHIDEventCreate does.
+IOHIDEventRef IOHIDEventCreate(CFAllocatorRef allocator, CFIndex dataSize, IOHIDEventType type,
+    uint64_t timeStamp, IOOptionBits options)
+{
+    return _IOHIDEventCreate(allocator, dataSize, type, timeStamp, options);
+}
+
 IOHIDEventType IOHIDEventGetType(IOHIDEventRef event)
 {
     return [(__bridge HIDEvent *)event eventType];

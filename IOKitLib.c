@@ -64,6 +64,12 @@
 #include <IOKit/IOKitLibPrivate.h>
 #include <IOKit/IOKitKeysPrivate.h>
 
+#ifndef kIOStateNotificationNameKey // from newer xnu's IOKitKeys.h
+#define kIOStateNotificationItemCreateKey	"com.apple.iokit.statenotification.create"
+#define kIOStateNotificationItemSetKey		"com.apple.iokit.statenotification.set"
+#define kIOStateNotificationNameKey		"com.apple.iokit.statenotification.name"
+#endif
+
 // Bit of word 0 of an async reference that tells the server the client is a
 // 64-bit process (its completion messages then use 64-bit words).
 #define kIOUCAsync64Flag 1ULL

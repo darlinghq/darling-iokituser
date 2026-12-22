@@ -874,6 +874,10 @@ IOReturn IOPMSetEnergyModePreference(CFStringRef energyMode, CFStringRef pwr_src
         }
     }
 
+#if defined(DARLING)
+    // There is no powerd to ask, and Apple does not publish the message keys.
+    return kIOReturnUnsupported;
+#else
     connection = xpc_connection_create_mach_service(POWERD_XPC_ID,
                                                     dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), 0);
     if (!connection) {
@@ -904,6 +908,7 @@ IOReturn IOPMSetEnergyModePreference(CFStringRef energyMode, CFStringRef pwr_src
     xpc_release(connection);
 
     return kIOReturnSuccess;
+#endif
 }
 
 IOReturn IOPMSetGamingEnergyModePreference(CFStringRef energyMode)
@@ -933,6 +938,10 @@ IOReturn IOPMSetGamingEnergyModePreference(CFStringRef energyMode)
         }
     }
 
+#if defined(DARLING)
+    // There is no powerd to ask, and Apple does not publish the message keys.
+    return kIOReturnUnsupported;
+#else
     connection = xpc_connection_create_mach_service(POWERD_XPC_ID,
                                                     dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), 0);
     if (!connection) {
@@ -960,6 +969,7 @@ IOReturn IOPMSetGamingEnergyModePreference(CFStringRef energyMode)
     xpc_release(connection);
 
     return kIOReturnSuccess;
+#endif
 
 }
 
