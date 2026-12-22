@@ -22,28 +22,29 @@ static IOFixed scrollAxisToFixed(IOHIDFloat value)
     return CAST_DOUBLE_TO_FIXED(value);
 }
 
-// GUESS (XM2-02): what macOS stores for a value that its field cannot hold is unknown. The setters
-// saturate at the 16.16 or CFIndex range, and integer members narrower than CFIndex keep the low bits.
-// NaN stays NaN in a 16.16 field, as the IOHIDFamily conversion macros do, and is 0 in an integer field.
-static IOFixed saturatedFixed(double value)
+// QUIRK: a double too large for a 16.16 field is stored as INT32_MAX, but one of -32768 or less, like
+// NaN, as kIOFixedNaN (INT32_MIN). Others are truncated toward zero. Not documented.
+// Evidence: guest probe G-XM02 of Apple's IOKit. The exact INT32_MAX is inferred: the probe shows 32768
+// printed with %g and 32767 as an integer. Test: tests/hid-event-setters.m.
+static IOFixed fixedFromDouble(double value)
 {
     double scaled = value * 65536.0;
-    if (isnan(scaled))
+    if (isnan(scaled) || scaled <= INT32_MIN)
         return kIOFixedNaN;
-    // INT32_MIN is kIOFixedNaN, so the range is symmetric.
-    if (scaled >= INT32_MAX)
-        return INT32_MAX;
-    if (scaled <= -INT32_MAX)
-        return -INT32_MAX;
-    return (IOFixed)scaled;
+    return scaled >= INT32_MAX ? INT32_MAX : (IOFixed)scaled;
 }
 
-// The integer INT32_MIN stands for NaN, as in CAST_INTEGER_TO_FIXED.
-static IOFixed saturatedFixedFromInteger(CFIndex value)
+// As CAST_INTEGER_TO_FIXED (the low 32 bits, INT32_MIN is NaN, the shift wraps), without its signed overflow.
+static IOFixed fixedFromInteger(CFIndex value)
 {
-    return value == INT32_MIN ? kIOFixedNaN : saturatedFixed((double)value);
+    if ((IOFixed)value == kIOFixedNaN)
+        return kIOFixedNaN;
+    return (IOFixed)((uint32_t)value << 16);
 }
 
+// QUIRK: a double written to an integer member saturates at a wide integer, and a narrower member then
+// keeps the low bits; NaN is 0. Not documented. Evidence: G-XM02 (the 16-bit keyboard usage).
+// Our choice: the wide integer is a CFIndex (64-bit on LP64), and integer reads of double members convert the same way.
 static CFIndex saturatedInteger(double value)
 {
     if (isnan(value))
@@ -156,9 +157,9 @@ static CFIndex saturatedInteger(double value)
 #pragma push_macro("CAST_DOUBLE_TO_INTEGER")
 #define typeof(member) __typeof__(_Generic((member), _Bool: (_Bool)0, default: (member) + 0))
 #undef CAST_DOUBLE_TO_FIXED
-#define CAST_DOUBLE_TO_FIXED(value) saturatedFixed(value)
+#define CAST_DOUBLE_TO_FIXED(value) fixedFromDouble(value)
 #undef CAST_INTEGER_TO_FIXED
-#define CAST_INTEGER_TO_FIXED(value) saturatedFixedFromInteger(value)
+#define CAST_INTEGER_TO_FIXED(value) fixedFromInteger(value)
 #undef CAST_DOUBLE_TO_INTEGER
 #define CAST_DOUBLE_TO_INTEGER(value) saturatedInteger(value)
 

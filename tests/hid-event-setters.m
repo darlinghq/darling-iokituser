@@ -14,6 +14,67 @@
 extern IOHIDEventRef IOHIDEventCreate(CFAllocatorRef allocator, IOHIDEventType type, uint64_t timeStamp,
     IOOptionBits options);
 
+// G-XM02: what a 16.16 field holds after a double (or float) and after an integer is written to it.
+static BOOL fixedPins(IOHIDEventRef scroll)
+{
+    const double nan = NAN, top = INT32_MAX / 65536.0;
+    const struct { double in, out; CFIndex read; } doubles[] = {
+        { 1.99, 130416 / 65536.0, 1 }, { -1.99, -130416 / 65536.0, -1 }, { 32767, 32767, 32767 },
+        { 32768, top, 32767 }, { 40000, top, 32767 }, { -32768, nan, INT32_MIN }, { -40000, nan, INT32_MIN },
+        { 1e300, top, 32767 }, { INFINITY, top, 32767 }, { -INFINITY, nan, INT32_MIN }, { NAN, nan, INT32_MIN },
+    };
+    const struct { CFIndex in; double out; CFIndex read; } integers[] = {
+        { 32767, 32767, 32767 }, { 32768, nan, INT32_MIN }, { 40000, -25536, -25536 },
+        { -32768, nan, INT32_MIN }, { -40000, 25536, 25536 }, { 65536, 0, 0 }, { 0x80000000L, nan, INT32_MIN },
+        { 1L << 50, 0, 0 }, { INT32_MIN, nan, INT32_MIN },
+    };
+    const IOHIDEventField field = kIOHIDEventFieldScrollZ;
+    BOOL passes = YES;
+#define HOLDS(want, integer) ((isnan(want) ? isnan(IOHIDEventGetDoubleValue(scroll, field)) : \
+    IOHIDEventGetDoubleValue(scroll, field) == (want)) && IOHIDEventGetIntegerValue(scroll, field) == (integer))
+    for (size_t i = 0; i < sizeof(doubles) / sizeof(doubles[0]); i++) {
+        IOHIDEventSetDoubleValue(scroll, field, 5);
+        IOHIDEventSetDoubleValue(scroll, field, doubles[i].in);
+        passes = passes && HOLDS(doubles[i].out, doubles[i].read);
+        IOHIDEventSetDoubleValue(scroll, field, 5);
+        IOHIDEventSetFloatValue(scroll, field, doubles[i].in);
+        passes = passes && HOLDS(doubles[i].out, doubles[i].read);
+    }
+    for (size_t i = 0; i < sizeof(integers) / sizeof(integers[0]); i++) {
+        IOHIDEventSetDoubleValue(scroll, field, 5);
+        IOHIDEventSetIntegerValue(scroll, field, integers[i].in);
+        passes = passes && HOLDS(integers[i].out, integers[i].read);
+    }
+#undef HOLDS
+    return passes;
+}
+
+// G-XM02: the 16-bit keyboard usage keeps the low bits.
+static BOOL usagePins(IOHIDEventRef keyboard)
+{
+    const struct { double in; CFIndex out; } doubles[] = {
+        { 1.99, 1 }, { -1.99, 65535 }, { 32767, 32767 }, { 32768, 32768 }, { 40000, 40000 }, { -32768, 32768 },
+        { -40000, 25536 }, { 1e300, 65535 }, { INFINITY, 65535 }, { -INFINITY, 0 }, { NAN, 0 },
+    };
+    const struct { CFIndex in, out; } integers[] = {
+        { 32767, 32767 }, { 32768, 32768 }, { 40000, 40000 }, { -32768, 32768 }, { -40000, 25536 },
+        { 65536, 0 }, { 0x80000000L, 0 }, { 1L << 50, 0 }, { INT32_MIN, 0 },
+    };
+    const IOHIDEventField field = kIOHIDEventFieldKeyboardUsage;
+    BOOL passes = YES;
+    for (size_t i = 0; i < sizeof(doubles) / sizeof(doubles[0]); i++) {
+        IOHIDEventSetIntegerValue(keyboard, field, 5);
+        IOHIDEventSetDoubleValue(keyboard, field, doubles[i].in);
+        passes = passes && IOHIDEventGetIntegerValue(keyboard, field) == doubles[i].out;
+    }
+    for (size_t i = 0; i < sizeof(integers) / sizeof(integers[0]); i++) {
+        IOHIDEventSetIntegerValue(keyboard, field, 5);
+        IOHIDEventSetIntegerValue(keyboard, field, integers[i].in);
+        passes = passes && IOHIDEventGetIntegerValue(keyboard, field) == integers[i].out;
+    }
+    return passes;
+}
+
 int main(void)
 {
     @autoreleasepool {
@@ -53,29 +114,20 @@ int main(void)
             CFRelease(vendor);
         }
 
-        // Values a 16.16 field cannot hold saturate (a guess, see XM2-02). NaN and INT32_MIN stay NaN.
-        IOHIDEventSetIntegerValue(scroll, kIOHIDEventFieldScrollZ, 40000);
-        BOOL saturates = IOHIDEventGetIntegerValue(scroll, kIOHIDEventFieldScrollZ) == 32767;
-        IOHIDEventSetFloatValue(scroll, kIOHIDEventFieldScrollZ, -40000);
-        saturates = saturates && IOHIDEventGetIntegerValue(scroll, kIOHIDEventFieldScrollZ) == -32767;
-        IOHIDEventSetDoubleValue(scroll, kIOHIDEventFieldScrollZ, NAN);
-        saturates = saturates && isnan(IOHIDEventGetDoubleValue(scroll, kIOHIDEventFieldScrollZ));
-        IOHIDEventSetIntegerValue(scroll, kIOHIDEventFieldScrollZ, 1);
-        IOHIDEventSetIntegerValue(scroll, kIOHIDEventFieldScrollZ, INT32_MIN);
-        saturates = saturates && isnan(IOHIDEventGetDoubleValue(scroll, kIOHIDEventFieldScrollZ));
+        BOOL converts = fixedPins(scroll);
 
-        // Integer reads of a double member give 0 for NaN. A bool member is true for any nonzero
+        // Not probed, our choice: integer reads of a double member give 0 for NaN. A bool member is true for any nonzero
         // integer, also one whose low 32 bits are zero.
         IOHIDEventRef light = IOHIDEventCreate(kCFAllocatorDefault, kIOHIDEventTypeAmbientLightSensor, 1, 0);
         IOHIDEventSetDoubleValue(light, kIOHIDEventFieldAmbientLightColorComponent0, NAN);
-        saturates = saturates &&
+        converts = converts &&
             IOHIDEventGetIntegerValue(light, kIOHIDEventFieldAmbientLightColorComponent0) == 0;
         IOHIDEventSetIntegerValue(light, kIOHIDEventFieldAmbientLightDisplayBrightnessChanged, 0x100000000L);
-        saturates = saturates &&
+        converts = converts &&
             IOHIDEventGetIntegerValue(light, kIOHIDEventFieldAmbientLightDisplayBrightnessChanged) == 1;
         CFRelease(light);
 
-        // Fields of another event type, short data and a NULL event are ignored.
+        // Fields of a type the event does not have (G-XM02), short data and a NULL event (our choice) are ignored.
         IOHIDEventRef shortRef = (__bridge IOHIDEventRef)shortEvent;
         IOHIDEventRef volatile nullEvent = NULL;
         IOHIDEventSetIntegerValue(scroll, kIOHIDEventFieldKeyboardUsage, 99);
@@ -84,7 +136,7 @@ int main(void)
         IOHIDEventSetIntegerValue(nullEvent, kIOHIDEventFieldScrollX, 1);
         IOHIDEventSetDoubleValue(nullEvent, kIOHIDEventFieldScrollX, 1);
 
-        BOOL passes = created && payloads && saturates &&
+        BOOL passes = created && payloads && converts &&
             IOHIDEventGetIntegerValue(keyboard, kIOHIDEventFieldKeyboardClickSpeed) == 3 &&
             IOHIDEventGetIntegerValue(keyboard, kIOHIDEventFieldKeyboardStickyKeyPhase) == 5 &&
             IOHIDEventGetDoubleValue(scroll, kIOHIDEventFieldScrollX) == -2.5 &&
@@ -96,6 +148,7 @@ int main(void)
             IOHIDEventGetIntegerValue(scroll, kIOHIDEventFieldKeyboardUsage) == 0 &&
             IOHIDEventGetDoubleValue(shortRef, kIOHIDEventFieldScrollX) == 0.0 &&
             IOHIDEventGetIntegerValue(nullEvent, kIOHIDEventFieldScrollX) == 0;
+        passes = usagePins(keyboard) && passes;
         [shortEvent release];
         CFRelease(keyboard);
         CFRelease(scroll);
