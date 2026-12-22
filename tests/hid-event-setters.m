@@ -33,15 +33,15 @@ int main(void)
         IOHIDEventSetIntegerValue(keyboard, kIOHIDEventFieldKeyboardClickSpeed, 3);
         IOHIDEventSetIntegerValue(keyboard, kIOHIDEventFieldKeyboardStickyKeyPhase, 5);
 
-        // VendorDefined data is a CFIndex after the struct: it needs 8 bytes of payload.
+        // VendorDefined data is a CFIndex after the struct: it needs that many bytes of payload.
         BOOL payloads = YES;
-        const CFIndex lengths[] = { 0, 7, 8 };
+        const CFIndex lengths[] = { 0, sizeof(CFIndex) - 1, sizeof(CFIndex) };
         for (int i = 0; i < 3; i++) {
             IOHIDEventRef vendor = IOHIDEventCreate(kCFAllocatorDefault,
                 sizeof(__IOHIDVendorDefinedEventData) + lengths[i], kIOHIDEventTypeVendorDefined, 1, 0);
             IOHIDEventSetIntegerValue(vendor, kIOHIDEventFieldVendorDefinedData, 42);
             payloads = payloads && IOHIDEventGetIntegerValue(vendor, kIOHIDEventFieldVendorDefinedData) ==
-                (lengths[i] == 8 ? 42 : 0);
+                (lengths[i] == sizeof(CFIndex) ? 42 : 0);
             CFRelease(vendor);
         }
 
@@ -57,13 +57,14 @@ int main(void)
         saturates = saturates && isnan(IOHIDEventGetDoubleValue(scroll, kIOHIDEventFieldScrollZ));
 
         // Integer reads of a double member give 0 for NaN. A bool member is true for any nonzero
-        // integer, also one whose low 32 bits are zero.
+        // integer, also one whose low 32 bits are zero (only a 64-bit CFIndex has such values).
         IOHIDEventRef light = IOHIDEventCreate(kCFAllocatorDefault,
             sizeof(__IOHIDAmbientLightSensorEventData), kIOHIDEventTypeAmbientLightSensor, 1, 0);
         IOHIDEventSetDoubleValue(light, kIOHIDEventFieldAmbientLightColorComponent0, NAN);
         saturates = saturates &&
             IOHIDEventGetIntegerValue(light, kIOHIDEventFieldAmbientLightColorComponent0) == 0;
-        IOHIDEventSetIntegerValue(light, kIOHIDEventFieldAmbientLightDisplayBrightnessChanged, 0x100000000L);
+        IOHIDEventSetIntegerValue(light, kIOHIDEventFieldAmbientLightDisplayBrightnessChanged,
+            (CFIndex)(sizeof(CFIndex) == 8 ? 0x100000000LL : 2));
         saturates = saturates &&
             IOHIDEventGetIntegerValue(light, kIOHIDEventFieldAmbientLightDisplayBrightnessChanged) == 1;
         CFRelease(light);
