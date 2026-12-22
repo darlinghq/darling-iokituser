@@ -104,11 +104,6 @@ void * IOHIDEventCreateQuaternionOrientationEvent(void) {
 	return NULL;
 };
 
-void * IOHIDEventCreateRelativePointerEvent(void) {
-	DARLING_STUB_LOG;
-	return NULL;
-};
-
 void * IOHIDEventCreateRotationEvent(void) {
 	DARLING_STUB_LOG;
 	return NULL;

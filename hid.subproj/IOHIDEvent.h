@@ -41,12 +41,16 @@ double IOHIDEventGetDoubleValue(IOHIDEventRef event, IOHIDEventField field);
 IOHIDEventRef _Nullable IOHIDEventCreateScrollEvent(CFAllocatorRef _Nullable allocator, uint64_t timestamp,
     IOHIDFloat x, IOHIDFloat y, IOHIDFloat z, IOOptionBits options);
 
+IOHIDEventRef _Nullable IOHIDEventCreateRelativePointerEvent(CFAllocatorRef _Nullable allocator,
+    uint64_t timestamp, IOHIDFloat x, IOHIDFloat y, IOHIDFloat z, uint32_t buttonMask, uint32_t oldButtonMask,
+    IOOptionBits options);
+
 IOOptionBits IOHIDEventGetEventFlags(IOHIDEventRef event);
 IOHIDEventPhaseBits IOHIDEventGetPhase(IOHIDEventRef event);
 
 CFIndex IOHIDEventGetIntegerValue(IOHIDEventRef event, IOHIDEventField field);
-// Write a field of the event or of a child of the field's type; other fields are left unchanged. A NULL event is ignored, which
-// is our choice: macOS crashes (G-XM02).
+// Write a field of the event or of a child of the field's type; other fields are left unchanged.
+// A NULL event is ignored, which is our choice: macOS crashes (G-XM02).
 void IOHIDEventSetIntegerValue(IOHIDEventRef event, IOHIDEventField field, CFIndex value);
 void IOHIDEventSetDoubleValue(IOHIDEventRef event, IOHIDEventField field, double value);
 void IOHIDEventSetFloatValue(IOHIDEventRef event, IOHIDEventField field, IOHIDFloat value);

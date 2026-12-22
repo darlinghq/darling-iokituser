@@ -116,6 +116,41 @@ IOHIDEventRef IOHIDEventCreateScrollEvent(CFAllocatorRef allocator, uint64_t tim
     return event;
 }
 
+// QUIRK: a button child is added when either mask is non-zero. Its mask is buttonMask, number and click count
+// are 1, and pressure and state are 1 while buttonMask is non-zero, else 0. Not documented.
+// Evidence: G-XM01, masks (0,0), (1,2), (4,0) and (0,4). That the button fields live in a child is inferred
+// from reads of them through the parent. The child's timestamp (the parent's) and options (0)
+// are our choice. Test: tests/hid-event-setters.m.
+IOHIDEventRef IOHIDEventCreateRelativePointerEvent(CFAllocatorRef allocator, uint64_t timestamp,
+    IOHIDFloat x, IOHIDFloat y, IOHIDFloat z, uint32_t buttonMask, uint32_t oldButtonMask, IOOptionBits options)
+{
+    IOHIDEventRef event = _IOHIDEventCreate(allocator, sizeof(__IOHIDPointerEventData),
+        kIOHIDEventTypePointer, timestamp, options);
+    if (!event)
+        return NULL;
+    IOHIDEventSetDoubleValue(event, kIOHIDEventFieldPointerX, x);
+    IOHIDEventSetDoubleValue(event, kIOHIDEventFieldPointerY, y);
+    IOHIDEventSetDoubleValue(event, kIOHIDEventFieldPointerZ, z);
+    IOHIDEventSetIntegerValue(event, kIOHIDEventFieldPointerButtonMask, buttonMask);
+
+    if (buttonMask || oldButtonMask) {
+        IOHIDEventRef button = _IOHIDEventCreate(allocator, sizeof(__IOHIDButtonEventData),
+            kIOHIDEventTypeButton, timestamp, 0);
+        if (!button) {
+            CFRelease(event);
+            return NULL;
+        }
+        IOHIDEventSetIntegerValue(button, kIOHIDEventFieldButtonMask, buttonMask);
+        IOHIDEventSetIntegerValue(button, kIOHIDEventFieldButtonNumber, 1);
+        IOHIDEventSetIntegerValue(button, kIOHIDEventFieldButtonClickCount, 1);
+        IOHIDEventSetIntegerValue(button, kIOHIDEventFieldButtonPressure, buttonMask != 0);
+        IOHIDEventSetIntegerValue(button, kIOHIDEventFieldButtonState, buttonMask != 0);
+        IOHIDEventAppendEvent(event, button, 0);
+        CFRelease(button);
+    }
+    return event;
+}
+
 IOHIDEventRef _IOHIDEventCreate(CFAllocatorRef allocator,
                                 CFIndex dataSize,
                                 IOHIDEventType type,

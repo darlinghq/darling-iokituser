@@ -119,6 +119,35 @@ static BOOL childAndOptionPins(void)
     return passes;
 }
 
+// G-XM01: rows of (buttonMask, oldButtonMask, options).
+static BOOL relativePointerPins(void)
+{
+    const struct { uint32_t mask, old; IOOptionBits options; } rows[] = {
+        { 0, 0, 0 }, { 1, 2, 0 }, { 1, 2, 0x10 }, { 4, 0, 0 }, { 0, 4, 0 }, { 0, 0, 0x20000 },
+    };
+    BOOL passes = YES;
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        IOHIDEventRef event = IOHIDEventCreateRelativePointerEvent(kCFAllocatorDefault, 1234, 1.5, -2.25, 3.125,
+            rows[i].mask, rows[i].old, rows[i].options);
+        if (!event)
+            return NO;
+        const BOOL child = rows[i].mask || rows[i].old, down = rows[i].mask != 0;
+        // Pointer fields 0 to 3, then button fields 0 to 4.
+        const double want[] = { 1.5, -2.25, 3.125, rows[i].mask, rows[i].mask, child, child, down, down };
+        const CFIndex read[] = { 1, -2, 3, rows[i].mask, rows[i].mask, child, child, down, down };
+        for (uint32_t f = 0; f < 9; f++) {
+            IOHIDEventField field = f < 4 ? (kIOHIDEventTypePointer << 16) | f :
+                (kIOHIDEventTypeButton << 16) | (f - 4);
+            passes = passes && IOHIDEventGetDoubleValue(event, field) == want[f] &&
+                IOHIDEventGetIntegerValue(event, field) == read[f];
+        }
+        passes = passes && IOHIDEventGetType(event) == kIOHIDEventTypePointer &&
+            IOHIDEventGetEventFlags(event) == rows[i].options;
+        CFRelease(event);
+    }
+    return passes;
+}
+
 int main(void)
 {
     @autoreleasepool {
@@ -192,7 +221,8 @@ int main(void)
             IOHIDEventGetIntegerValue(scroll, kIOHIDEventFieldKeyboardUsage) == 0 &&
             IOHIDEventGetDoubleValue(shortRef, kIOHIDEventFieldScrollX) == 0.0 &&
             IOHIDEventGetIntegerValue(nullEvent, kIOHIDEventFieldScrollX) == 0;
-        passes = usagePins(keyboard) && childAndOptionPins() && passes;
+        passes = usagePins(keyboard) && childAndOptionPins() &&
+            relativePointerPins() && passes;
         [shortEvent release];
         CFRelease(keyboard);
         CFRelease(scroll);
