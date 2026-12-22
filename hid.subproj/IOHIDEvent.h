@@ -31,7 +31,7 @@ CFTypeID IOHIDEventGetTypeID();
 
 boolean_t IOHIDEventConformsTo(IOHIDEventRef event, IOHIDEventType type);
 
-CFArrayRef IOHIDEventGetChildren(IOHIDEventRef event);
+CFArrayRef _Nullable IOHIDEventGetChildren(IOHIDEventRef event);
 
 IOHIDEventType IOHIDEventGetType(IOHIDEventRef event);
 
@@ -45,7 +45,7 @@ IOOptionBits IOHIDEventGetEventFlags(IOHIDEventRef event);
 IOHIDEventPhaseBits IOHIDEventGetPhase(IOHIDEventRef event);
 
 CFIndex IOHIDEventGetIntegerValue(IOHIDEventRef event, IOHIDEventField field);
-// Write a field of the event's own type; other fields are left unchanged. A NULL event is ignored, which
+// Write a field of the event or of a child of the field's type; other fields are left unchanged. A NULL event is ignored, which
 // is our choice: macOS crashes (G-XM02).
 void IOHIDEventSetIntegerValue(IOHIDEventRef event, IOHIDEventField field, CFIndex value);
 void IOHIDEventSetDoubleValue(IOHIDEventRef event, IOHIDEventField field, double value);

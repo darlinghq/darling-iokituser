@@ -13,6 +13,7 @@
 // Exported by IOKit, but declared in none of its headers.
 extern IOHIDEventRef IOHIDEventCreate(CFAllocatorRef allocator, IOHIDEventType type, uint64_t timeStamp,
     IOOptionBits options);
+extern void IOHIDEventSetEventFlags(IOHIDEventRef event, IOOptionBits flags);
 
 // G-XM02: what a 16.16 field holds after a double (or float) and after an integer is written to it.
 static BOOL fixedPins(IOHIDEventRef scroll)
@@ -72,6 +73,49 @@ static BOOL usagePins(IOHIDEventRef keyboard)
         IOHIDEventSetIntegerValue(keyboard, field, integers[i].in);
         passes = passes && IOHIDEventGetIntegerValue(keyboard, field) == integers[i].out;
     }
+    return passes;
+}
+
+// G-XM02: a child's field through its parent, and the option fields of an event of another type. The pins of
+// GetChildren, cycles, second parents and clearing are not from the probe.
+static BOOL childAndOptionPins(void)
+{
+    IOHIDEventRef scroll = IOHIDEventCreateScrollEvent(kCFAllocatorDefault, 1, 1, 2, 3, 0);
+    IOHIDEventRef key = IOHIDEventCreate(kCFAllocatorDefault, kIOHIDEventTypeKeyboard, 1, 0);
+    IOHIDEventSetIntegerValue(key, kIOHIDEventFieldKeyboardUsage, 4);
+    BOOL childless = IOHIDEventGetChildren(scroll) == NULL;
+    IOHIDEventAppendEvent(scroll, key, 0);
+    BOOL passes = childless && IOHIDEventGetIntegerValue(scroll, kIOHIDEventFieldKeyboardUsage) == 4;
+    IOHIDEventSetIntegerValue(scroll, kIOHIDEventFieldKeyboardUsage, 55);
+    passes = passes && IOHIDEventGetIntegerValue(scroll, kIOHIDEventFieldKeyboardUsage) == 55 &&
+        IOHIDEventGetIntegerValue(key, kIOHIDEventFieldKeyboardUsage) == 55;
+
+    // Our choice: a cycle is not made.
+    IOHIDEventAppendEvent(key, scroll, 0);
+    passes = passes && CFArrayGetCount(IOHIDEventGetChildren(scroll)) == 1 &&
+        IOHIDEventGetIntegerValue(key, kIOHIDEventFieldScrollX) == 0;
+
+    // Our choice: a second parent is refused.
+    IOHIDEventRef other = IOHIDEventCreateScrollEvent(kCFAllocatorDefault, 1, 0, 0, 0, 0);
+    IOHIDEventAppendEvent(other, key, 0);
+    passes = passes && IOHIDEventGetChildren(other) == NULL &&
+        IOHIDEventGetIntegerValue(other, kIOHIDEventFieldKeyboardUsage) == 0;
+    CFRelease(other);
+
+    const IOHIDEventField fields[] = { kIOHIDEventFieldIsRelative, kIOHIDEventFieldIsPixelUnits,
+        kIOHIDEventFieldIsBuiltIn };
+    const IOOptionBits flags[] = { 0x1, 0x4, 0x10 };
+    for (int i = 0; i < 3; i++) {
+        IOHIDEventSetEventFlags(scroll, 0);
+        passes = passes && IOHIDEventGetIntegerValue(scroll, fields[i]) == 0;
+        IOHIDEventSetIntegerValue(scroll, fields[i], 1);
+        passes = passes && IOHIDEventGetIntegerValue(scroll, fields[i]) == 1 &&
+            IOHIDEventGetEventFlags(scroll) == flags[i];
+        IOHIDEventSetIntegerValue(scroll, fields[i], 0);
+        passes = passes && IOHIDEventGetEventFlags(scroll) == 0;
+    }
+    CFRelease(key);
+    CFRelease(scroll);
     return passes;
 }
 
@@ -148,7 +192,7 @@ int main(void)
             IOHIDEventGetIntegerValue(scroll, kIOHIDEventFieldKeyboardUsage) == 0 &&
             IOHIDEventGetDoubleValue(shortRef, kIOHIDEventFieldScrollX) == 0.0 &&
             IOHIDEventGetIntegerValue(nullEvent, kIOHIDEventFieldScrollX) == 0;
-        passes = usagePins(keyboard) && passes;
+        passes = usagePins(keyboard) && childAndOptionPins() && passes;
         [shortEvent release];
         CFRelease(keyboard);
         CFRelease(scroll);

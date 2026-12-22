@@ -36,6 +36,18 @@ void IOHIDEventSetIntegerValue(IOHIDEventRef event, IOHIDEventField field, CFInd
     [(__bridge HIDEvent *)event darling_setIntegerValue:value forField:field];
 }
 
+// The options are ignored: the repository's callers pass 0.
+void IOHIDEventAppendEvent(IOHIDEventRef target_event, IOHIDEventRef event_to_append, IOOptionBits options)
+{
+    [(__bridge HIDEvent *)target_event darling_appendEvent:(__bridge HIDEvent *)event_to_append];
+}
+
+CFArrayRef IOHIDEventGetChildren(IOHIDEventRef event)
+{
+    // Not retained. NULL without children is our choice.
+    return [(__bridge HIDEvent *)event darling_children];
+}
+
 IOOptionBits IOHIDEventGetEventFlags(IOHIDEventRef event)
 {
     return [(__bridge HIDEvent *)event eventFlags];

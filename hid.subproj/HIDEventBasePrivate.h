@@ -20,6 +20,8 @@
 - (CFIndex)darling_integerValueForField:(IOHIDEventField)field;
 - (void)darling_setDoubleValue:(double)value forField:(IOHIDEventField)field;
 - (void)darling_setIntegerValue:(CFIndex)value forField:(IOHIDEventField)field;
+- (void)darling_appendEvent:(nullable HIDEvent *)child;
+- (nullable CFArrayRef)darling_children;
 - (IOOptionBits)eventFlags;
 - (void)setEventFlags:(IOOptionBits)flags;
 - (IOHIDEventType)eventType;

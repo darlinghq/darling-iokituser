@@ -94,15 +94,33 @@ static CFIndex saturatedInteger(double value)
     return self;
 }
 
-// The event's data if the field belongs to its type and the data is large enough for it, else NULL.
-// GUESS (XM2-02): children are not searched and other types' fields are ignored; macOS may differ.
+// QUIRK: a field of another type is read from and written to a child event of that type. Not documented.
+// Evidence: G-XM02, one keyboard child of a scroll event. Our choice, not observed: the event's own type
+// first, then the children in the order they were appended, each searched with its own children.
+// Test: tests/hid-event-setters.m.
+// A field of type NULL (IsRelative to IsBuiltIn, bits of the option flags) is the event's own whatever its
+// type, as GET_EVENT_VALUE and SET_EVENT_VALUE in IOHIDEventData.h have it; G-XM02 shows fields 0, 2 and 4
+// on a scroll event.
+// Returns the data to use for the field if it is large enough, else NULL.
 // The darling_ prefix keeps these apart from the HIDFramework category, which calls the C functions.
 - (IOHIDEventData *)darling_eventDataForField:(IOHIDEventField)field
 {
     IOHIDEventData *data = _event.eventData;
     IOHIDEventType type = IOHIDEventFieldEventType(field);
-    if (!data || data->type != type)
+    if (!data)
         return NULL;
+    if (type == kIOHIDEventTypeNULL)
+        return data;
+    if (data->type != type) {
+        CFIndex count = _event.children ? CFArrayGetCount(_event.children) : 0;
+        for (CFIndex i = 0; i < count; i++) {
+            HIDEvent *child = (__bridge HIDEvent *)CFArrayGetValueAtIndex(_event.children, i);
+            IOHIDEventData *found = [child darling_eventDataForField:field];
+            if (found)
+                return found;
+        }
+        return NULL;
+    }
 
     size_t minimumSize = 0;
     IOHIDEventGetSize(type, minimumSize);
@@ -122,7 +140,7 @@ static CFIndex saturatedInteger(double value)
     IOHIDEventData *data = [self darling_eventDataForField:field];
     double value = 0.0;
     if (data) {
-        switch (data->type) {
+        switch (IOHIDEventFieldEventType(field)) {
             IOHIDEventGetDoubleFieldsMacro(data, field);
         }
     }
@@ -139,7 +157,7 @@ static CFIndex saturatedInteger(double value)
     IOHIDEventData *data = [self darling_eventDataForField:field];
     CFIndex value = 0;
     if (data) {
-        switch (data->type) {
+        switch (IOHIDEventFieldEventType(field)) {
             IOHIDEventGetIntegerFieldsMacro(data, field);
         }
     }
@@ -167,7 +185,7 @@ static CFIndex saturatedInteger(double value)
 {
     IOHIDEventData *data = [self darling_eventDataForField:field];
     if (data) {
-        switch (data->type) {
+        switch (IOHIDEventFieldEventType(field)) {
             IOHIDEventSetDoubleFieldsMacro(data, field);
         }
     }
@@ -177,7 +195,7 @@ static CFIndex saturatedInteger(double value)
 {
     IOHIDEventData *data = [self darling_eventDataForField:field];
     if (data) {
-        switch (data->type) {
+        switch (IOHIDEventFieldEventType(field)) {
             IOHIDEventSetIntegerFieldsMacro(data, field);
         }
     }
@@ -187,6 +205,29 @@ static CFIndex saturatedInteger(double value)
 #pragma pop_macro("CAST_INTEGER_TO_FIXED")
 #pragma pop_macro("CAST_DOUBLE_TO_FIXED")
 #pragma pop_macro("typeof")
+
+// Our choice, not observed: an event that already has a parent, and the target itself or one of its
+// ancestors, are not appended, so that the events stay a tree. The parent pointer is not retained and only
+// dealloc clears it: a child that outlives its removal from the children array by a caller keeps a dangling
+// one. It is not appended again, and nothing may be appended to it.
+- (void)darling_appendEvent:(HIDEvent *)child
+{
+    if (!child || child->_event.parent)
+        return;
+    for (HIDEvent *event = self; event; event = (__bridge HIDEvent *)event->_event.parent) {
+        if (event == child)
+            return;
+    }
+    if (!_event.children)
+        _event.children = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+    CFArrayAppendValue(_event.children, (__bridge const void *)child);
+    child->_event.parent = (__bridge IOHIDEventRef)self;
+}
+
+- (CFArrayRef)darling_children
+{
+    return _event.children;
+}
 
 - (IOOptionBits)eventFlags
 {
