@@ -262,8 +262,9 @@ install(FILES darling/IOHIDLib/Info.plist DESTINATION ${IOHIDLIB_PLUGIN_DIR})
 
 # The ppc slice (opt-in, see cmake/darling_ppc.cmake): the core of the framework as Mac OS X 10.4 and 10.5 had it, the
 # I/O Registry, services and user clients (IOKitLib), the CF serialization, CFPlugIn loading, data queues, the graphics
-# and display functions. The HID system and HID manager (their private headers need Blocks and os_log), kext
-# management, power management, power sources and networking are not part of it yet.
+# and display functions, and the system power calls (IOPMLib; IOSystemConfiguration.c loads SystemConfiguration at run
+# time). The HID system and HID manager (their private headers need Blocks and os_log), kext management, the private
+# power management calls, power sources and networking are not part of it yet.
 if (DARLING_PPC)
 	set(cf_ppc_mirror_dir "${CMAKE_BINARY_DIR}/src/external/corefoundation/ppc-mirror")
 	darling_ppc_library(IOKit
@@ -274,13 +275,16 @@ if (DARLING_PPC)
 			IOCFURLAccess.c
 			IODataQueueClient.c
 			IOKitLib.c
+			IOSystemConfiguration.c
 			iokitdarling.c
 			graphics.subproj/IOAccelSurfaceControl.c
 			graphics.subproj/IODisplayLib.c
 			graphics.subproj/IOGraphicsLib.c
 			iokitmig.c
+			pwr_mgt.subproj/IOPMLib.c
 		COMPILE_DEPENDS "${cf_ppc_mirror_dir}/corefoundation.stamp"
 		INCLUDE_DIRECTORIES "${cf_ppc_mirror_dir}/corefoundation" "${cf_ppc_mirror_dir}/corefoundation/include"
+		COMPILE_OPTIONS -fconstant-cfstrings
 		OUTPUT_NAME IOKit
 		INSTALL_NAME /System/Library/Frameworks/IOKit.framework/Versions/A/IOKit
 		COMPATIBILITY_VERSION 1.0.0
