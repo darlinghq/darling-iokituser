@@ -21,6 +21,21 @@ double IOHIDEventGetDoubleValue(IOHIDEventRef event, IOHIDEventField field)
     return [(__bridge HIDEvent *)event doubleValueForField:field];
 }
 
+CFIndex IOHIDEventGetIntegerValue(IOHIDEventRef event, IOHIDEventField field)
+{
+    return [(__bridge HIDEvent *)event darling_integerValueForField:field];
+}
+
+void IOHIDEventSetDoubleValue(IOHIDEventRef event, IOHIDEventField field, double value)
+{
+    [(__bridge HIDEvent *)event darling_setDoubleValue:value forField:field];
+}
+
+void IOHIDEventSetIntegerValue(IOHIDEventRef event, IOHIDEventField field, CFIndex value)
+{
+    [(__bridge HIDEvent *)event darling_setIntegerValue:value forField:field];
+}
+
 IOOptionBits IOHIDEventGetEventFlags(IOHIDEventRef event)
 {
     return [(__bridge HIDEvent *)event eventFlags];

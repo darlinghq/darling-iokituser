@@ -54,11 +54,6 @@ CFArrayRef IOHIDEventGetChildren(IOHIDEventRef event) {
 	return CFArrayCreate(NULL, NULL, 0, NULL);
 };
 
-CFIndex IOHIDEventGetIntegerValue(IOHIDEventRef event, IOHIDEventField field) {
-	DARLING_STUB_LOG;
-	return 0;
-};
-
 IOHIDFloat IOHIDEventGetFloatValue(IOHIDEventRef event, IOHIDEventField field) {
 	return (IOHIDFloat)IOHIDEventGetDoubleValue(event, field);
 };
@@ -143,21 +138,11 @@ void * IOHIDEventCreateVelocityEvent(void) {
 	return NULL;
 };
 
-// Stub: does nothing; behaviour not established (as above, the signatures are not declared).
-
-void IOHIDEventSetDoubleValue(void) {
-	DARLING_STUB_LOG;
+void IOHIDEventSetFloatValue(IOHIDEventRef event, IOHIDEventField field, IOHIDFloat value) {
+	IOHIDEventSetDoubleValue(event, field, value);
 };
 
-
-void IOHIDEventSetFloatValue(void) {
-	DARLING_STUB_LOG;
-};
-
-void IOHIDEventSetIntegerValue(void) {
-	DARLING_STUB_LOG;
-};
-
+// Stub: does nothing; behaviour not established (as above, the signature is not declared).
 
 void IOHIDEventSetScrollMomentum(void) {
 	DARLING_STUB_LOG;

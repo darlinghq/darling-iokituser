@@ -45,6 +45,10 @@ IOOptionBits IOHIDEventGetEventFlags(IOHIDEventRef event);
 IOHIDEventPhaseBits IOHIDEventGetPhase(IOHIDEventRef event);
 
 CFIndex IOHIDEventGetIntegerValue(IOHIDEventRef event, IOHIDEventField field);
+// Write a field of the event's own type; other fields are left unchanged.
+void IOHIDEventSetIntegerValue(IOHIDEventRef event, IOHIDEventField field, CFIndex value);
+void IOHIDEventSetDoubleValue(IOHIDEventRef event, IOHIDEventField field, double value);
+void IOHIDEventSetFloatValue(IOHIDEventRef event, IOHIDEventField field, IOHIDFloat value);
 
 IOHIDEventRef IOHIDEventCreateVendorDefinedEvent(CFAllocatorRef allocator, uint64_t timestamp, uint32_t page, uint32_t usage, uint32_t version, uint8_t* data, uint32_t length, IOOptionBits options);
 
