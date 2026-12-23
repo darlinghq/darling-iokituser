@@ -10,7 +10,9 @@
 #import <IOKit/hid/IOHIDEventData.h>
 #import <IOKit/hid/IOHIDLibPrivate.h>
 #import "HIDEventBasePrivate.h"
+#include <limits.h>
 #include <math.h>
+#include <stddef.h>
 
 static IOFixed scrollAxisToFixed(IOHIDFloat value)
 {
@@ -18,6 +20,39 @@ static IOFixed scrollAxisToFixed(IOHIDFloat value)
     if (!(value > -32768.0 && value < 32768.0))
         return kIOFixedNaN;
     return CAST_DOUBLE_TO_FIXED(value);
+}
+
+// GUESS (XM2-02): what macOS stores for a value that its field cannot hold is unknown. The setters
+// saturate at the 16.16 or CFIndex range, and integer members narrower than CFIndex keep the low bits.
+// NaN stays NaN in a 16.16 field, as the IOHIDFamily conversion macros do, and is 0 in an integer field.
+static IOFixed saturatedFixed(double value)
+{
+    double scaled = value * 65536.0;
+    if (isnan(scaled))
+        return kIOFixedNaN;
+    // INT32_MIN is kIOFixedNaN, so the range is symmetric.
+    if (scaled >= INT32_MAX)
+        return INT32_MAX;
+    if (scaled <= -INT32_MAX)
+        return -INT32_MAX;
+    return (IOFixed)scaled;
+}
+
+// The integer INT32_MIN stands for NaN, as in CAST_INTEGER_TO_FIXED.
+static IOFixed saturatedFixedFromInteger(CFIndex value)
+{
+    return value == INT32_MIN ? kIOFixedNaN : saturatedFixed((double)value);
+}
+
+static CFIndex saturatedInteger(double value)
+{
+    if (isnan(value))
+        return 0;
+    if (value >= (double)LONG_MAX)
+        return LONG_MAX;
+    if (value <= (double)LONG_MIN)
+        return LONG_MIN;
+    return (CFIndex)value;
 }
 
 @implementation HIDEvent
@@ -58,24 +93,99 @@ static IOFixed scrollAxisToFixed(IOHIDFloat value)
     return self;
 }
 
-- (double)doubleValueForField:(IOHIDEventField)field
+// The event's data if the field belongs to its type and the data is large enough for it, else NULL.
+// GUESS (XM2-02): children are not searched and other types' fields are ignored; macOS may differ.
+// The darling_ prefix keeps these apart from the HIDFramework category, which calls the C functions.
+- (IOHIDEventData *)darling_eventDataForField:(IOHIDEventField)field
 {
     IOHIDEventData *data = _event.eventData;
     IOHIDEventType type = IOHIDEventFieldEventType(field);
     if (!data || data->type != type)
-        return 0.0;
+        return NULL;
 
     size_t minimumSize = 0;
     IOHIDEventGetSize(type, minimumSize);
     if (!minimumSize || data->size < minimumSize)
-        return 0.0;
+        return NULL;
 
+    // These two fields move a whole CFIndex to or from the bytes that follow the struct.
+    size_t payload = field == kIOHIDEventFieldVendorDefinedData ? offsetof(IOHIDVendorDefinedEventData, data) :
+        field == kIOHIDEventFieldUnicodePayload ? offsetof(IOHIDUnicodeEventData, payload) : 0;
+    if (payload && data->size < payload + sizeof(CFIndex))
+        return NULL;
+    return data;
+}
+
+- (double)doubleValueForField:(IOHIDEventField)field
+{
+    IOHIDEventData *data = [self darling_eventDataForField:field];
     double value = 0.0;
-    switch (type) {
-        IOHIDEventGetDoubleFieldsMacro(data, field);
+    if (data) {
+        switch (data->type) {
+            IOHIDEventGetDoubleFieldsMacro(data, field);
+        }
     }
     return value;
 }
+
+// A few members are doubles, and converting NaN or a huge one to an integer is undefined.
+#pragma push_macro("CAST_DOUBLE_TO_INTEGER")
+#undef CAST_DOUBLE_TO_INTEGER
+#define CAST_DOUBLE_TO_INTEGER(value) saturatedInteger(value)
+
+- (CFIndex)darling_integerValueForField:(IOHIDEventField)field
+{
+    IOHIDEventData *data = [self darling_eventDataForField:field];
+    CFIndex value = 0;
+    if (data) {
+        switch (data->type) {
+            IOHIDEventGetIntegerFieldsMacro(data, field);
+        }
+    }
+    return value;
+}
+
+#pragma pop_macro("CAST_DOUBLE_TO_INTEGER")
+
+// The setter macros apply typeof to bit-fields, which clang rejects. Take the promoted type instead
+// (the assignment still converts it to the member's type), but keep bool, so nonzero stays true.
+// Their conversions from double, and to 16.16, are undefined or wrap out of range, so replace those too.
+#pragma push_macro("typeof")
+#pragma push_macro("CAST_DOUBLE_TO_FIXED")
+#pragma push_macro("CAST_INTEGER_TO_FIXED")
+#pragma push_macro("CAST_DOUBLE_TO_INTEGER")
+#define typeof(member) __typeof__(_Generic((member), _Bool: (_Bool)0, default: (member) + 0))
+#undef CAST_DOUBLE_TO_FIXED
+#define CAST_DOUBLE_TO_FIXED(value) saturatedFixed(value)
+#undef CAST_INTEGER_TO_FIXED
+#define CAST_INTEGER_TO_FIXED(value) saturatedFixedFromInteger(value)
+#undef CAST_DOUBLE_TO_INTEGER
+#define CAST_DOUBLE_TO_INTEGER(value) saturatedInteger(value)
+
+- (void)darling_setDoubleValue:(double)value forField:(IOHIDEventField)field
+{
+    IOHIDEventData *data = [self darling_eventDataForField:field];
+    if (data) {
+        switch (data->type) {
+            IOHIDEventSetDoubleFieldsMacro(data, field);
+        }
+    }
+}
+
+- (void)darling_setIntegerValue:(CFIndex)value forField:(IOHIDEventField)field
+{
+    IOHIDEventData *data = [self darling_eventDataForField:field];
+    if (data) {
+        switch (data->type) {
+            IOHIDEventSetIntegerFieldsMacro(data, field);
+        }
+    }
+}
+
+#pragma pop_macro("CAST_DOUBLE_TO_INTEGER")
+#pragma pop_macro("CAST_INTEGER_TO_FIXED")
+#pragma pop_macro("CAST_DOUBLE_TO_FIXED")
+#pragma pop_macro("typeof")
 
 - (IOOptionBits)eventFlags
 {
