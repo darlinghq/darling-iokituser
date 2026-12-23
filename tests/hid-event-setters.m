@@ -27,7 +27,7 @@ static BOOL fixedPins(IOHIDEventRef scroll)
     const struct { CFIndex in; double out; CFIndex read; } integers[] = {
         { 32767, 32767, 32767 }, { 32768, nan, INT32_MIN }, { 40000, -25536, -25536 },
         { -32768, nan, INT32_MIN }, { -40000, 25536, 25536 }, { 65536, 0, 0 }, { 0x80000000L, nan, INT32_MIN },
-        { 1L << 50, 0, 0 }, { INT32_MIN, nan, INT32_MIN },
+        { (CFIndex)(1LL << 50), 0, 0 }, { INT32_MIN, nan, INT32_MIN },
     };
     const IOHIDEventField field = kIOHIDEventFieldScrollZ;
     BOOL passes = YES;
@@ -59,7 +59,7 @@ static BOOL usagePins(IOHIDEventRef keyboard)
     };
     const struct { CFIndex in, out; } integers[] = {
         { 32767, 32767 }, { 32768, 32768 }, { 40000, 40000 }, { -32768, 32768 }, { -40000, 25536 },
-        { 65536, 0 }, { 0x80000000L, 0 }, { 1L << 50, 0 }, { INT32_MIN, 0 },
+        { 65536, 0 }, { 0x80000000L, 0 }, { (CFIndex)(1LL << 50), 0 }, { INT32_MIN, 0 },
     };
     const IOHIDEventField field = kIOHIDEventFieldKeyboardUsage;
     BOOL passes = YES;
