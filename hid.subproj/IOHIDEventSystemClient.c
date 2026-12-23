@@ -27,6 +27,7 @@ typedef struct {
 	IOHIDEventFilterCallback filter;
 	void *target;
 	void *refcon;
+	int32_t priority;
 } __IOHIDEventCallback;
 
 typedef struct {
@@ -571,6 +572,7 @@ static void __IOHIDEventSystemClientUpdateCallback(IOHIDEventSystemClientRef cli
 	os_unfair_lock_lock(&state->lock);
 	CFArrayRef previous = state->entries;
 	CFIndex count = previous ? CFArrayGetCount(previous) : 0;
+	CFIndex insertion = count;
 	CFIndex index = 0;
 	for (; index < count; index++) {
 		CFDataRef data = CFArrayGetValueAtIndex(previous, index);
@@ -579,6 +581,9 @@ static void __IOHIDEventSystemClientUpdateCallback(IOHIDEventSystemClientRef cli
 		if (current.callback == entry.callback && current.filter == entry.filter &&
 		    current.target == entry.target && current.refcon == entry.refcon)
 			break;
+		if (!remove && insertion == count && entry.filter && current.filter &&
+		    entry.priority > current.priority)
+			insertion = index;
 	}
 	if ((remove && index == count) || (!remove && index < count)) {
 		os_unfair_lock_unlock(&state->lock);
@@ -602,7 +607,7 @@ static void __IOHIDEventSystemClientUpdateCallback(IOHIDEventSystemClientRef cli
 			os_unfair_lock_unlock(&state->lock);
 			return;
 		}
-		CFArrayAppendValue(next, data);
+		CFArrayInsertValueAtIndex(next, insertion, data);
 		CFRelease(data);
 	}
 	if (CFArrayGetCount(next) == 0) {
@@ -628,8 +633,13 @@ void IOHIDEventSystemClientUnregisterEventCallback(IOHIDEventSystemClientRef cli
 }
 
 void IOHIDEventSystemClientRegisterEventFilterCallback(IOHIDEventSystemClientRef client, IOHIDEventFilterCallback callback, void *target, void *refcon) {
+	IOHIDEventSystemClientRegisterEventFilterCallbackWithPriority(client, 0, callback, target, refcon);
+}
+
+void IOHIDEventSystemClientRegisterEventFilterCallbackWithPriority(IOHIDEventSystemClientRef client, int32_t priority,
+		IOHIDEventFilterCallback callback, void *target, void *refcon) {
 	__IOHIDEventSystemClientUpdateCallback(client, (__IOHIDEventCallback){
-		.filter = callback, .target = target, .refcon = refcon,
+		.filter = callback, .target = target, .refcon = refcon, .priority = priority,
 	}, false);
 }
 
