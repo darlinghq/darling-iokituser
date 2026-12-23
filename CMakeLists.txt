@@ -284,6 +284,7 @@ if (DARLING_PPC)
 			pwr_mgt.subproj/IOPMLib.c
 		COMPILE_DEPENDS "${cf_ppc_mirror_dir}/corefoundation.stamp"
 		INCLUDE_DIRECTORIES "${cf_ppc_mirror_dir}/corefoundation" "${cf_ppc_mirror_dir}/corefoundation/include"
+		COMPILE_OPTIONS -fconstant-cfstrings
 		OUTPUT_NAME IOKit
 		INSTALL_NAME /System/Library/Frameworks/IOKit.framework/Versions/A/IOKit
 		COMPATIBILITY_VERSION 1.0.0
