@@ -24,14 +24,18 @@
 
 #include <mach/mach.h>
 #include <mach/mach_init.h>
+#include <notify.h>
+#include <TargetConditionals.h>
+#ifdef __BLOCKS__
+// DARLING: only the entitlement check below (disabled) uses these; the ppc compiler has neither
+// blocks nor __builtin_os_log_format, which these headers need.
 #include <os/log.h>
 #include <os/reason_private.h>
-#include <notify.h>
 #include <Security/Security.h>
 #include <Security/SecTask.h>
-#include <TargetConditionals.h>
 #include <xpc/xpc.h>
 #include <xpc/private.h>
+#endif
 
 #include <IOKit/IOKitLib.h>
 #include <IOKit/IOCFSerialize.h>
