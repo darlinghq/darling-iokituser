@@ -67,10 +67,14 @@ typedef enum {
     kIOHIDLogCategoryFastPath,
     kIOHIDLogCategoryUserDevice,
     kIOHIDLogCategoryService,
+    kIOHIDLogCategoryServicePlugin,
     kIOHIDServiceLogCategoryCarplay,
     kIOHIDLogCategoryConnection,
     kIOHIDLogCategoryCursor,
     kIOHIDLogCategorySignpost,
+    kIOHIDLogCategoryUPS,
+    kIOHIDLogCategoryClient,
+    kIOHIDLogCategoryOversized,
     kIOHIDLogCategoryCount
 } IOHIDLogCategory;
 
@@ -79,12 +83,27 @@ extern uint32_t gIOHIDDebugConfig;
 
 #define kIOHIDLogSubsytem   "com.apple.iohid"
 
-#define IOHIDLog(fmt, ...)        os_log(_IOHIDLogCategory(kIOHIDLogCategoryDefault), fmt, ##__VA_ARGS__)
-#define IOHIDLogInfo(fmt, ...)    os_log_info(_IOHIDLogCategory(kIOHIDLogCategoryDefault), fmt, ##__VA_ARGS__)
-#define IOHIDLogError(fmt, ...)   os_log_error(_IOHIDLogCategory(kIOHIDLogCategoryDefault), fmt, ##__VA_ARGS__)
-#define IOHIDLogDebug(fmt, ...)   os_log_debug(_IOHIDLogCategory(kIOHIDLogCategoryDefault), fmt, ##__VA_ARGS__)
-#define IOHIDLogInfo(fmt, ...)    os_log_info(_IOHIDLogCategory(kIOHIDLogCategoryDefault), fmt, ##__VA_ARGS__)
-#define IOHIDLogFault(fmt, ...)   os_log_fault(_IOHIDLogCategory(kIOHIDLogCategoryDefault), fmt, ##__VA_ARGS__)
+#define IOHIDLog(fmt, ...)            os_log(_IOHIDLogCategory(kIOHIDLogCategoryDefault), fmt, ##__VA_ARGS__)
+#define IOHIDLogInfo(fmt, ...)        os_log_info(_IOHIDLogCategory(kIOHIDLogCategoryDefault), fmt, ##__VA_ARGS__)
+#define IOHIDLogError(fmt, ...)       os_log_error(_IOHIDLogCategory(kIOHIDLogCategoryDefault), fmt, ##__VA_ARGS__)
+#define IOHIDLogDebug(fmt, ...)       os_log_debug(_IOHIDLogCategory(kIOHIDLogCategoryDefault), fmt, ##__VA_ARGS__)
+#define IOHIDLogInfo(fmt, ...)        os_log_info(_IOHIDLogCategory(kIOHIDLogCategoryDefault), fmt, ##__VA_ARGS__)
+#define IOHIDLogFault(fmt, ...)       os_log_fault(_IOHIDLogCategory(kIOHIDLogCategoryDefault), fmt, ##__VA_ARGS__)
+
+#define HIDLog(fmt, ...)              os_log(_IOHIDLogCategory(kIOHIDLogCategoryDefault), fmt "\n", ##__VA_ARGS__)
+#define HIDLogError(fmt, ...)         os_log_error(_IOHIDLogCategory(kIOHIDLogCategoryDefault), fmt "\n", ##__VA_ARGS__)
+#define HIDLogDebug(fmt, ...)         os_log_debug(_IOHIDLogCategory(kIOHIDLogCategoryDefault), fmt "\n", ##__VA_ARGS__)
+#define HIDLogInfo(fmt, ...)          os_log_info(_IOHIDLogCategory(kIOHIDLogCategoryDefault), fmt "\n", ##__VA_ARGS__)
+#define HIDLogFault(fmt, ...)         os_log_fault(_IOHIDLogCategory(kIOHIDLogCategoryDefault), fmt "\n", ##__VA_ARGS__)
+
+#define UPSLog(fmt, ...)              os_log(_IOHIDLogCategory(kIOHIDLogCategoryUPS), fmt, ##__VA_ARGS__)
+#define UPSLogError(fmt, ...)         os_log_error(_IOHIDLogCategory(kIOHIDLogCategoryUPS), fmt, ##__VA_ARGS__)
+#define UPSLogDebug(fmt, ...)         os_log_debug(_IOHIDLogCategory(kIOHIDLogCategoryUPS), fmt, ##__VA_ARGS__)
+
+#define HIDOversizedLog(fmt, ...)     os_log(_IOHIDLogCategory(kIOHIDLogCategoryOversized), fmt, ##__VA_ARGS__)
+#define HIDOversizedLogInfo(fmt, ...) os_log_info(_IOHIDLogCategory(kIOHIDLogCategoryOversized), fmt, ##__VA_ARGS__)
+
+#define HIDLogActivityDebug(fmt, ...) os_log_debug(_IOHIDLogCategory(kIOHIDLogCategoryActivity), fmt, ##__VA_ARGS__)
 
 // Creates a function that is properly typecasted for objc_msgSend. Takes return
 // type, function name, and a list of function arguments.
@@ -242,6 +261,9 @@ uint32_t _IOHIDObjectRetainCount (intptr_t op, CFTypeRef cf,  boolean_t isIntern
 CF_EXPORT
 CFTypeRef _IOHIDObjectCreateInstance (CFAllocatorRef _Nullable allocator, CFTypeID typeID, CFIndex extraBytes, unsigned char * _Nullable category);
 
+CF_EXPORT
+bool _IOHIDIsRestrictedRemappingProperty(CFTypeRef property);
+
 typedef void (^IOHIDCFSetBlock) (CFTypeRef value);
 
 void _IOHIDCFSetApplyBlock (CFSetRef set, IOHIDCFSetBlock block);
@@ -266,6 +288,7 @@ __END_DECLS
 
 #include <dlfcn.h>
 
+#ifdef TARGET_OS_OSX
 #define IOHID_DYN_LINK_DYLIB(directory, lib) \
 static void* lib##Library() \
 { \
@@ -273,6 +296,13 @@ static void* lib##Library() \
     if (!libLibrary) libLibrary = dlopen(#directory "/lib" #lib ".dylib", RTLD_NOW); \
     return libLibrary; \
 }
+#else
+#define IOHID_DYN_LINK_DYLIB(directory, lib) \
+static void* lib##Library() \
+{  \
+    return nil; \
+}
+#endif
 
 #define IOHID_DYN_LINK_FUNCTION(framework, functionName, localNameForFunction, resultType, defaultResult, parameterDeclarations, parameterNames) \
 static resultType init##functionName parameterDeclarations; \

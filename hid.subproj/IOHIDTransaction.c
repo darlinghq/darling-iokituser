@@ -24,9 +24,13 @@
 #include <pthread.h>
 #include <CoreFoundation/CFRuntime.h>
 #include <IOKit/hid/IOHIDDevicePlugIn.h>
+#include "IOHIDDevicePrivate.h"
 #include "IOHIDLibPrivate.h"
 #include "IOHIDDevice.h"
 #include "IOHIDTransaction.h"
+#include <AssertMacros.h>
+#include <os/lock_private.h>
+#include <os/assumes.h>
 
 static IOHIDTransactionRef  __IOHIDTransactionCreate(
                                     CFAllocatorRef          allocator, 
@@ -34,6 +38,10 @@ static IOHIDTransactionRef  __IOHIDTransactionCreate(
 static void                 __IOHIDTransactionExtRelease( CFTypeRef object );
 static void                 __IOHIDTransactionIntRelease( CFTypeRef object );
 static void                 __IOHIDTransactionCommitCallback(
+                                    void *                  context,
+                                    IOReturn                result,
+                                    void *                  sender);
+static void                 __IOHIDTransactionCommitCallbackAbort(
                                     void *                  context,
                                     IOReturn                result,
                                     void *                  sender);
@@ -50,8 +58,6 @@ typedef struct __IOHIDTransaction
     CFStringRef                             runLoopMode;
 
     IOHIDDeviceRef                          device;
-    void *                                  context;
-    IOHIDCallback                           callback;
     IOOptionBits                            options;
 } __IOHIDTransaction, *__IOHIDTransactionRef;
 
@@ -134,12 +140,43 @@ void __IOHIDTransactionCommitCallback(
                                     IOReturn                result,
                                     void *                  sender)
 {
-    IOHIDTransactionRef transaction = (IOHIDTransactionRef)context;
-    
-    if ((transaction->transactionInterface == sender) && transaction->callback)
-        (*transaction->callback)(   transaction->context,
-                                    result,
-                                    transaction);
+    IOHIDTransactionCallbackInfo * info = (IOHIDTransactionCallbackInfo *)context;
+
+    if (!info) {
+        return;
+    }
+
+    if (info->transaction->transactionInterface == sender && 
+            __IOHIDDeviceUnregisterAsyncCommitCallback(info->transaction->device, info)) {
+            info->callback(info->context, result, info->transaction);
+            free(info);
+    }
+}
+
+//------------------------------------------------------------------------------
+// __IOHIDTransactionCommitCallbackAbort
+//------------------------------------------------------------------------------
+void __IOHIDTransactionCommitCallbackAbort(
+                                    void *                  context,
+                                    IOReturn                result,
+                                    void *                  sender)
+{
+    IOHIDTransactionCallbackInfo * info = (IOHIDTransactionCallbackInfo *)context;
+
+    if (!info) {
+        return;
+    }
+    info->callback(info->context, result, info->transaction);
+}
+
+//------------------------------------------------------------------------------
+// __IOHIDTransactionNoopCallback
+//------------------------------------------------------------------------------
+static void __IOHIDTransactionNoopCallback(
+                                    void *                  context __unused,
+                                    IOReturn                result __unused,
+                                    void *                  sender __unused)
+{
 }
 
 //------------------------------------------------------------------------------
@@ -387,7 +424,7 @@ IOHIDValueRef IOHIDTransactionGetValue(
 IOReturn IOHIDTransactionCommit(
                                 IOHIDTransactionRef             transaction)
 {
-    return IOHIDTransactionCommitWithCallback(transaction, 0, NULL, NULL);
+    return (*transaction->transactionInterface)->commit(transaction->transactionInterface, 0, NULL, NULL, 0);
 }
                                 
 //------------------------------------------------------------------------------
@@ -395,21 +432,37 @@ IOReturn IOHIDTransactionCommit(
 //------------------------------------------------------------------------------
 IOReturn IOHIDTransactionCommitWithCallback(
                                 IOHIDTransactionRef             transaction,
-                                CFTimeInterval                  timeout, 
-                                IOHIDCallback                   callback, 
+                                CFTimeInterval                  timeout,
+                                IOHIDCallback                   callback,
                                 void *                          context)
 {
-    uint32_t    timeoutMS = timeout / 1000;
+    if (!callback) {
+        callback = __IOHIDTransactionNoopCallback;
+    }
+    IOReturn                       ret  = kIOReturnNotReady;
+    IOHIDTransactionCallbackInfo * info;
 
-    transaction->callback   = callback;
-    transaction->context    = context;
-    
-    return (*transaction->transactionInterface)->commit(
-                                            transaction->transactionInterface,
-                                            timeoutMS,
-                                            __IOHIDTransactionCommitCallback,
-                                            transaction,
-                                            0);
+    info = (IOHIDTransactionCallbackInfo *)malloc(sizeof(IOHIDTransactionCallbackInfo));
+    require_action(info, exit, ret = kIOReturnNoMemory);
+    info->context     = context;
+    info->callback    = callback;
+    info->transaction = transaction;
+
+    ret = __IOHIDDeviceRegisterAsyncCommitCallback(transaction->device, info);
+
+    if (ret) {
+        free(info);
+        return ret;
+    }
+
+    ret = (*transaction->transactionInterface)->commit(transaction->transactionInterface, timeout, __IOHIDTransactionCommitCallback, info, 0);
+
+    if (ret) {
+        __IOHIDDeviceUnregisterAsyncCommitCallback(transaction->device, info);
+        free(info);
+    }
+exit:
+    return ret;
 }
 
 //------------------------------------------------------------------------------

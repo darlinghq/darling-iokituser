@@ -87,6 +87,7 @@ PMSettingDescriptorStruct defaultSettings[] =
     {kIOPMReduceBrightnessKey,                          0,   1,  1},
     {kIOPMReduceSpeedKey,                               0,   0,  1},
     {kIOPMRestartOnPowerLossKey,                        0,   0,  0},
+    {kIOPMRestartOnPowerConnectKey,                     0,   0,  0},
     {kIOPMSleepOnPowerButtonKey,                        1,   1,  1},
 #if TARGET_OS_IPHONE
     {kIOPMSystemSleepKey,                               2147483647, 2147483647, 2147483647},
@@ -102,7 +103,10 @@ PMSettingDescriptorStruct defaultSettings[] =
     {kIOPMWakeOnRingKey,                                1,   0,  0},
     {kIOPMTCPKeepAlivePrefKey,                          1,   1,  1},
     {kIOPMProximityDarkWakeKey,                         1,   0,  0},
-    {kIOPMProModeKey,                                   0,   0,  0},
+    {kIOPMLowPowerModeKey,                              0,   0,  0},
+#if !RC_HIDE_J316
+    {kIOPMHighPowerModeKey,                             0,   0,  0},
+#endif
 };
 
 static const int kPMSettingsCount = sizeof(defaultSettings)/sizeof(PMSettingDescriptorStruct);
@@ -116,6 +120,7 @@ static bool overridesSet = false;
 /* IOPMRootDomain property keys for default settings
  */
 #define kIOPMSystemDefaultOverrideKey                   "SystemPowerProfileOverrideDict"
+#define POWERD_XPC_ID                                   "com.apple.iokit.powerdxpc"
 
 
 // Supported Feature bitfields for IOPMrootDomain Supported Features
@@ -156,6 +161,7 @@ static void mergeDictIntoMutable(
 static CFDictionaryRef getSystemProvidedPreferences(void);
 static CFDictionaryRef copyDefaultPreferences(void);
 static CFMutableDictionaryRef copyActivePreferences();
+static bool checkPowerSourceSupported(CFStringRef str);
 
 IOReturn _pm_connect(mach_port_t *newConnection);
 IOReturn _pm_disconnect(mach_port_t connection);
@@ -270,9 +276,9 @@ bool isA_GenericPref(CFStringRef key)
         CFSTR(kIOPMGPUSwitchKey),
         CFSTR(kIOPMReduceBrightnessKey),
         CFSTR(kIOPMRestartOnPowerLossKey),
+        CFSTR(kIOPMRestartOnPowerConnectKey),
         CFSTR(kIOPMSystemSleepKey),
         CFSTR(kIOPMWakeOnLANKey),
-        CFSTR(kIOPMProModeKey),
         CFSTR(kIOPMCarrierMode),
         CFSTR(kIOPMCarrierModeVh),
         CFSTR(kIOPMCarrierModeVl),
@@ -758,16 +764,16 @@ IOReturn IOPMSetPMPreference(CFStringRef key,
                              CFTypeRef value,
                              CFStringRef pwr_src)
 {
-    CFMutableDictionaryRef prefs   = IOPMCopyPreferencesOnFile();
+    CFMutableDictionaryRef prefs   = IOPMCopyPMPreferences();
     IOReturn               ret     = kIOReturnError;
 
     if (!prefs) {
         goto exit;
     }
 
-    // Make sure power source is supported
+    // Make sure power source is supported. NULL implies ALL power sources.
     if (pwr_src) {
-        if (!CFDictionaryContainsKey(prefs, pwr_src)) {
+        if (!checkPowerSourceSupported(pwr_src)) {
             ret = kIOReturnBadArgument;
             goto exit;
         }
@@ -834,6 +840,137 @@ IOReturn IOPMSetPMPreferences(CFDictionaryRef ESPrefs)
     }
 
     return (result ? kIOReturnSuccess : kIOReturnError);
+}
+
+IOReturn IOPMSetEnergyModePreference(CFStringRef energyMode, CFStringRef pwr_src)
+{
+    xpc_connection_t    connection = NULL;
+    xpc_object_t        msg = NULL;
+    char                str[32];
+
+    // Check valid pwr_src was provided
+    if (!CFEqual(pwr_src, CFSTR(kIOPMACPowerKey)) && !CFEqual(pwr_src, CFSTR(kIOPMBatteryPowerKey))) {
+        return kIOReturnBadArgument;
+    }
+
+    // Check valid mode was provided
+    if (!CFEqual(energyMode, CFSTR(kIOPMEnergyModeAutomatic)) &&
+        !CFEqual(energyMode, CFSTR(kIOPMEnergyModeLow)) &&
+        !CFEqual(energyMode, CFSTR(kIOPMEnergyModeHigh))) {
+        return kIOReturnBadArgument;
+    }
+
+    // Check mode is supported if LPM or HPM is requested
+    if (CFEqual(energyMode, CFSTR(kIOPMEnergyModeLow))) {
+        bool supportsLPM = IOPMFeatureIsAvailable(CFSTR(kIOPMLowPowerModeKey), pwr_src);
+        if (!supportsLPM) {
+            return kIOReturnUnsupportedMode;
+        }
+    }
+    else if (CFEqual(energyMode, CFSTR(kIOPMEnergyModeHigh))) {
+        bool supportsHPM = IOPMFeatureIsAvailable(CFSTR(kIOPMHighPowerModeKey), pwr_src);
+        if (!supportsHPM) {
+            return kIOReturnUnsupportedMode;
+        }
+    }
+
+#if defined(DARLING)
+    // There is no powerd to ask, and Apple does not publish the message keys.
+    return kIOReturnUnsupported;
+#else
+    connection = xpc_connection_create_mach_service(POWERD_XPC_ID,
+                                                    dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), 0);
+    if (!connection) {
+        return kIOReturnError;
+    }
+
+    xpc_connection_set_target_queue(connection,
+                            dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0));
+
+    xpc_connection_set_event_handler(connection,
+                                     ^(xpc_object_t e __unused) { });
+    msg = xpc_dictionary_create(NULL, NULL, 0);
+
+    if (!msg) {
+        os_log_error(OS_LOG_DEFAULT, "Failed to create dictionary to send message\n");
+        xpc_release(connection);
+        return kIOReturnError;
+    }
+    CFStringGetCString(energyMode, str, sizeof(str), kCFStringEncodingUTF8);
+    xpc_dictionary_set_string(msg, kEnergyModeKey, str);
+    
+    CFStringGetCString(pwr_src, str, sizeof(str), kCFStringEncodingUTF8);
+    xpc_dictionary_set_string(msg, kPowerSourceKey, str);
+
+    xpc_connection_resume(connection);
+    xpc_connection_send_message(connection, msg);
+    xpc_release(msg);
+    xpc_release(connection);
+
+    return kIOReturnSuccess;
+#endif
+}
+
+IOReturn IOPMSetGamingEnergyModePreference(CFStringRef energyMode)
+{
+    xpc_connection_t    connection = NULL;
+    xpc_object_t        msg = NULL;
+    char                str[32];
+
+    // Check valid mode was provided
+    if (!CFEqual(energyMode, CFSTR(kIOPMEnergyModeAutomatic)) &&
+        !CFEqual(energyMode, CFSTR(kIOPMEnergyModeLow)) &&
+        !CFEqual(energyMode, CFSTR(kIOPMEnergyModeHigh))) {
+        return kIOReturnBadArgument;
+    }
+
+    // Check mode is supported if LPM or HPM is requested
+    if (CFEqual(energyMode, CFSTR(kIOPMEnergyModeLow))) {
+        bool supportsLPM = IOPMFeatureIsAvailable(CFSTR(kIOPMLowPowerModeKey), CFSTR(kIOPMBatteryPowerKey));
+        if (!supportsLPM) {
+            return kIOReturnUnsupportedMode;
+        }
+    }
+    else if (CFEqual(energyMode, CFSTR(kIOPMEnergyModeHigh))) {
+        bool supportsHPM = IOPMFeatureIsAvailable(CFSTR(kIOPMHighPowerModeKey), CFSTR(kIOPMBatteryPowerKey));
+        if (!supportsHPM) {
+            return kIOReturnUnsupportedMode;
+        }
+    }
+
+#if defined(DARLING)
+    // There is no powerd to ask, and Apple does not publish the message keys.
+    return kIOReturnUnsupported;
+#else
+    connection = xpc_connection_create_mach_service(POWERD_XPC_ID,
+                                                    dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), 0);
+    if (!connection) {
+        return kIOReturnError;
+    }
+
+    xpc_connection_set_target_queue(connection,
+                            dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0));
+
+    xpc_connection_set_event_handler(connection,
+                                     ^(xpc_object_t e __unused) { });
+    msg = xpc_dictionary_create(NULL, NULL, 0);
+
+    if (!msg) {
+        os_log_error(OS_LOG_DEFAULT, "Failed to create dictionary to send message\n");
+        xpc_release(connection);
+        return kIOReturnError;
+    }
+    CFStringGetCString(energyMode, str, sizeof(str), kCFStringEncodingUTF8);
+    xpc_dictionary_set_string(msg, kGamingEnergyModeKey, str);
+
+    xpc_connection_resume(connection);
+    xpc_connection_send_message(connection, msg);
+    xpc_release(msg);
+    xpc_release(connection);
+
+    return kIOReturnSuccess;
+#endif
+
 }
 
 /*!
@@ -1110,6 +1247,9 @@ bool IOPMFeatureIsAvailableWithSupportedTable(
         goto exit;
     }
 #endif // TARGET_OS_IOS || TARGET_OS_WATCH
+
+#if TARGET_OS_OSX
+#endif // TARGET_OS_OSX
 
     // ***********************************
     // Generic code for all other settings

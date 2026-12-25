@@ -10,7 +10,7 @@
 
 #if __OBJC__
 
-#import "HIDServiceClientIvar.h"
+#import <IOKit/hidobjc/HIDServiceClientIvar.h>
 #import <CoreFoundation/CoreFoundation.h>
 #import <IOKit/hid/IOHIDDevice.h>
 #import <IOKit/hid/IOHIDServiceClient.h>
