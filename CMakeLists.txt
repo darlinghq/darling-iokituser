@@ -277,6 +277,7 @@ add_darling_bundle(IOUSBLib ""
 	darling/IOUSBLib/IOUSBLibFactory.c
 	darling/IOUSBLib/IOUSBLibConnection.c
 	darling/IOUSBLib/IOUSBDeviceClass.c
+	darling/IOUSBLib/IOUSBInterfaceClass.c
 	${IOKITD_SRC_DIR}/HostUSB.c
 )
 # No i386 slice: HostUSB.c spells out the usbfs structures of 64-bit hosts,

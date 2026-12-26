@@ -34,6 +34,8 @@ void *IOUSBLibFactory(CFAllocatorRef allocator, CFUUIDRef typeID)
 	(void) allocator;
 	if (CFEqual(typeID, kIOUSBDeviceUserClientTypeID))
 		return USBLibDeviceCreate();
+	if (CFEqual(typeID, kIOUSBInterfaceUserClientTypeID))
+		return USBLibInterfaceCreate();
 	return NULL;
 }
 
