@@ -43,6 +43,12 @@ static HIDAnalyticsEventCancelPtr cancelEventFuncPtr = NULL;
 static HIDAnalyticsHistogramEventCreatePtr createHistogramEventFuncPtr = NULL;
 static HIDAnalyticsHistogramEventSetIntegerValuePtr setHistogramIntegerValueFuncPtr = NULL;
 
+#ifdef DARLING
+// Usage statistics for Apple. Darling has no such framework, and the one of an Apple shared cache crashes.
+static void __loadFramework()
+{
+}
+#else
 static void* HIDAnalyticsFrameworkGetSymbol( void* handle, const char* symbolName) {
     
     if (!handle) {
@@ -87,6 +93,7 @@ static void __loadFramework()
     });
     
 }
+#endif
 
 CFTypeRef IOHIDAnalyticsEventCreate(CFStringRef eventName, CFDictionaryRef description)
 {
