@@ -28,6 +28,7 @@ typedef struct {
 	void *target;
 	void *refcon;
 	int32_t priority;
+	IOHIDEventBlock block; // kept by the blocks of the client state
 } __IOHIDEventCallback;
 
 typedef struct {
@@ -35,6 +36,7 @@ typedef struct {
 	atomic_uint refCount;
 	CFArrayRef entries;
 	CFMutableDictionaryRef services;
+	CFMutableArrayRef blocks;
 } __IOHIDEventSystemClientState;
 
 typedef struct {
@@ -69,6 +71,8 @@ static void __IOHIDEventSystemClientStateRelease(__IOHIDEventSystemClientState *
 			CFRelease(state->entries);
 		if (state->services)
 			CFRelease(state->services);
+		if (state->blocks)
+			CFRelease(state->blocks);
 		free(state);
 	}
 }
@@ -330,6 +334,8 @@ static void __IOHIDEventSystemClientDeliverEvent(CFArrayRef entries, IOHIDServic
 		CFDataGetBytes(data, CFRangeMake(0, sizeof(entry)), (UInt8 *)&entry);
 		if (entry.callback)
 			entry.callback(entry.target, entry.refcon, service, event);
+		if (entry.block)
+			entry.block(entry.target, entry.refcon, service, event);
 	}
 }
 
@@ -565,7 +571,7 @@ void IOHIDEventSystemClientRegisterDeviceMatchingCallback(IOHIDEventSystemClient
 }
 
 static void __IOHIDEventSystemClientUpdateCallback(IOHIDEventSystemClientRef client, __IOHIDEventCallback entry, bool remove) {
-	if (!entry.callback && !entry.filter)
+	if (!entry.callback && !entry.filter && !entry.block)
 		return;
 
 	__IOHIDEventSystemClientState *state = client->state;
@@ -578,7 +584,7 @@ static void __IOHIDEventSystemClientUpdateCallback(IOHIDEventSystemClientRef cli
 		CFDataRef data = CFArrayGetValueAtIndex(previous, index);
 		__IOHIDEventCallback current;
 		CFDataGetBytes(data, CFRangeMake(0, sizeof(current)), (UInt8 *)&current);
-		if (current.callback == entry.callback && current.filter == entry.filter &&
+		if (current.callback == entry.callback && current.filter == entry.filter && current.block == entry.block &&
 		    current.target == entry.target && current.refcon == entry.refcon)
 			break;
 		if (!remove && insertion == count && entry.filter && current.filter &&
@@ -586,6 +592,13 @@ static void __IOHIDEventSystemClientUpdateCallback(IOHIDEventSystemClientRef cli
 			insertion = index;
 	}
 	if ((remove && index == count) || (!remove && index < count)) {
+		os_unfair_lock_unlock(&state->lock);
+		return;
+	}
+
+	if (entry.block && !state->blocks)
+		state->blocks = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+	if (entry.block && !state->blocks) {
 		os_unfair_lock_unlock(&state->lock);
 		return;
 	}
@@ -608,6 +621,8 @@ static void __IOHIDEventSystemClientUpdateCallback(IOHIDEventSystemClientRef cli
 			return;
 		}
 		CFArrayInsertValueAtIndex(next, insertion, data);
+		if (entry.block)
+			CFArrayAppendValue(state->blocks, entry.block);
 		CFRelease(data);
 	}
 	if (CFArrayGetCount(next) == 0) {
@@ -630,6 +645,17 @@ void IOHIDEventSystemClientUnregisterEventCallback(IOHIDEventSystemClientRef cli
 	__IOHIDEventSystemClientUpdateCallback(client, (__IOHIDEventCallback){
 		.callback = callback, .target = target, .refcon = refcon,
 	}, true);
+}
+
+// Private, imported by FaceTime. The block lives as long as the client.
+void IOHIDEventSystemClientRegisterEventBlock(IOHIDEventSystemClientRef client, IOHIDEventBlock block, void *target, void *refcon) {
+	if (!block)
+		return;
+	block = Block_copy(block);
+	__IOHIDEventSystemClientUpdateCallback(client, (__IOHIDEventCallback){
+		.block = block, .target = target, .refcon = refcon,
+	}, false);
+	Block_release(block);
 }
 
 void IOHIDEventSystemClientRegisterEventFilterCallback(IOHIDEventSystemClientRef client, IOHIDEventFilterCallback callback, void *target, void *refcon) {
@@ -686,6 +712,11 @@ void IOHIDEventSystemClientCancel(IOHIDEventSystemClientRef client) {
 void IOHIDEventSystemClientScheduleWithDispatchQueue(IOHIDEventSystemClientRef client, dispatch_queue_t queue) {
 	IOHIDEventSystemClientSetDispatchQueue(client, queue);
 	IOHIDEventSystemClientActivate(client);
+}
+
+// Private, imported by FaceTime. This ends the client: on macOS 26.7.3 scheduling it again crashes.
+void IOHIDEventSystemClientUnscheduleFromDispatchQueue(IOHIDEventSystemClientRef client, dispatch_queue_t queue) {
+	IOHIDEventSystemClientCancel(client);
 }
 
 void IOHIDEventSystemClientScheduleWithRunLoop(IOHIDEventSystemClientRef client, CFRunLoopRef runLoop, CFStringRef mode) {
