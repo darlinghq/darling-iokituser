@@ -55,7 +55,9 @@ static bool openConnection(void) {
 
 static bool sendEvent(void) {
     if (virtualPointer) {
-        const struct { uint32_t page, usage; int32_t value; } wheel = { 1, 0x38, 3 };
+        static int32_t delta; // the device drops a frame that equals the last one, also of an earlier run
+        delta = delta ? delta + 1 : 1 + (int32_t)arc4random_uniform(100);
+        const struct { uint32_t page, usage; int32_t value; } wheel = { 1, 0x38, delta };
         return IOConnectCallStructMethod(connection, postInputFrame, &wheel, sizeof(wheel), NULL, NULL) == KERN_SUCCESS;
     }
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
