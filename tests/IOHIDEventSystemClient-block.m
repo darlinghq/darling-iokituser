@@ -42,9 +42,10 @@ static io_connect_t connection;
 static bool virtualPointer;
 
 static bool openConnection(void) {
-    NSDictionary *pointer = @{ @"IOProviderClass": @"IOHIDDevice", @"DarlingVirtualHIDFeed": @YES };
+    // Darling has a virtual keyboard too, which has no wheel
+    NSDictionary *pointer = @{ @"IOProviderClass": @"IOHIDDevice", @"PrimaryUsage": @2, @"DarlingVirtualHIDFeed": @YES };
     io_service_t service = IOServiceGetMatchingService(0, CFBridgingRetain(pointer));
-    // macOS ignores the second key and finds any device
+    // macOS ignores the last key and finds any pointer
     virtualPointer = service && CFBridgingRelease(IORegistryEntryCreateCFProperty(service, CFSTR("DarlingVirtualHIDFeed"), NULL, 0));
     if (!virtualPointer)
         service = IOServiceGetMatchingService(0, IOServiceMatching("IOHIDSystem"));
