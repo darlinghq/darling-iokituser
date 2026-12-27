@@ -44,8 +44,9 @@ static bool virtualPointer;
 static bool openConnection(void) {
     NSDictionary *pointer = @{ @"IOProviderClass": @"IOHIDDevice", @"DarlingVirtualHIDFeed": @YES };
     io_service_t service = IOServiceGetMatchingService(0, CFBridgingRetain(pointer));
-    virtualPointer = service != 0;
-    if (!service)
+    // macOS ignores the second key and finds any device
+    virtualPointer = service && CFBridgingRelease(IORegistryEntryCreateCFProperty(service, CFSTR("DarlingVirtualHIDFeed"), NULL, 0));
+    if (!virtualPointer)
         service = IOServiceGetMatchingService(0, IOServiceMatching("IOHIDSystem"));
     return service && IOServiceOpen(service, mach_task_self(), virtualPointer ? virtualFeedConnection : kIOHIDParamConnectType,
         &connection) == KERN_SUCCESS;
