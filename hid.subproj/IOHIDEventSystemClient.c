@@ -596,6 +596,13 @@ static void __IOHIDEventSystemClientUpdateCallback(IOHIDEventSystemClientRef cli
 		return;
 	}
 
+	if (entry.block && !state->blocks)
+		state->blocks = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+	if (entry.block && !state->blocks) {
+		os_unfair_lock_unlock(&state->lock);
+		return;
+	}
+
 	CFMutableArrayRef next = previous
 		? CFArrayCreateMutableCopy(kCFAllocatorDefault, 0, previous)
 		: CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
@@ -614,11 +621,8 @@ static void __IOHIDEventSystemClientUpdateCallback(IOHIDEventSystemClientRef cli
 			return;
 		}
 		CFArrayInsertValueAtIndex(next, insertion, data);
-		if (entry.block) {
-			if (!state->blocks)
-				state->blocks = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+		if (entry.block)
 			CFArrayAppendValue(state->blocks, entry.block);
-		}
 		CFRelease(data);
 	}
 	if (CFArrayGetCount(next) == 0) {
