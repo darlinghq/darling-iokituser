@@ -24,6 +24,7 @@
 
 #include <device/device_types.h>
 #include <CoreFoundation/CoreFoundation.h>
+#include <libkern/OSByteOrder.h>
 #include <IOKit/IOCFSerialize.h>
 #include <IOKit/IOCFUnserialize.h>
 
@@ -854,6 +855,8 @@ IOCFSerializeBinaryAddObject(IOCFSerializeBinaryState * state,
          key |= kOSSerializeEndCollecton;
     }
 
+	// The binary form is little-endian everywhere: ppc tasks exchange it with little-endian servers
+	key = OSSwapHostToLittleInt32(key);
 	CFDataAppendBytes(state->data, (const UInt8 *) &key, sizeof(key));
 	CFDataAppendBytes(state->data, bits, size - zero);
     if (zero) CFDataIncreaseLength(state->data, zero);
@@ -917,6 +920,7 @@ DoCFSerializeBinary(IOCFSerializeBinaryState * state, CFTypeRef o, Boolean isKey
 			 state->endCollection = false;
 			 key |= kOSSerializeEndCollecton;
 		}
+		key = OSSwapHostToLittleInt32(key);
 		ok = IOCFSerializeBinaryAdd(state, &key, sizeof(key));
 		return (ok);
 	}
@@ -1043,6 +1047,7 @@ DoCFSerializeBinary(IOCFSerializeBinaryState * state, CFTypeRef o, Boolean isKey
 					break;
 			}
 			key = (kOSSerializeNumber | size);
+			value.value = OSSwapHostToLittleInt64(value.value);
 			ok = IOCFSerializeBinaryAddObject(state, o, key, &value, sizeof(value), 0);
 		}
 	}
@@ -1229,7 +1234,10 @@ IOCFUnserializeBinary(const char	* buffer,
     bool             ok, hasLength;
 
     CFTypeID	    type;
-	const UInt8 *	bytes;
+	union {
+		uint64_t value;
+		double fpValue;
+	} number;
 
 	if (errorString) *errorString = NULL;
 
@@ -1264,7 +1272,7 @@ IOCFUnserializeBinary(const char	* buffer,
 		bufferPos += sizeof(*next);
 		if (!(ok = (bufferPos <= bufferSize))) break;
 		objectIndex = next - ((uint32_t *)buffer);
-		key = *next++;
+		key = OSSwapLittleToHostInt32(*next++);
 		length = 0;
 
         len = (key & kOSSerializeDataMask);
@@ -1309,17 +1317,18 @@ IOCFUnserializeBinary(const char	* buffer,
 		    case kOSSerializeNumber:
 				bufferPos += sizeof(long long);
 				if (bufferPos > bufferSize) break;
-				bytes = (const UInt8 *) &next[0];
+				memcpy(&number, next, sizeof(number));
+				number.value = OSSwapLittleToHostInt64(number.value);
 				if (len == 31) {
-					double doubleValue = *((const double *) bytes);
-					float floatValue = (float) doubleValue;
+					float floatValue = (float) number.fpValue;
 					o = CFNumberCreate(allocator, kCFNumberFloat32Type, &floatValue);
 				} else if (len == 63) {
-					o = CFNumberCreate(allocator, kCFNumberFloat64Type, (const void *) bytes);
+					o = CFNumberCreate(allocator, kCFNumberFloat64Type, &number.fpValue);
 				} else if (len <= 32) {
-					o = CFNumberCreate(allocator, kCFNumberSInt32Type, (const void *) bytes);
+					SInt32 low = (SInt32) number.value;
+					o = CFNumberCreate(allocator, kCFNumberSInt32Type, &low);
 				} else {
-					o = CFNumberCreate(allocator, kCFNumberSInt64Type, (const void *) bytes);
+					o = CFNumberCreate(allocator, kCFNumberSInt64Type, &number.value);
 				}
 		    	next += 2;
 		        break;
@@ -1377,7 +1386,7 @@ IOCFUnserializeBinary(const char	* buffer,
 			if (!(ok = (bufferPos <= bufferSize))) {
 				break;
 			}
-			length = *next++;
+			length = OSSwapLittleToHostInt32(*next++);
 		}
 		if (dict)
 		{
