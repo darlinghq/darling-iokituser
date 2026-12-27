@@ -51,6 +51,10 @@ set(MIG_NO_XTRACE 1)
 mig(iokitdarling.defs)
 unset(MIG_NO_XTRACE)
 
+# The ppc slice builds these 32-bit stubs too, and iokitd answers in the other byte order
+if (DARLING_PPC)
+	set(MIG_CHECK_NDR 1)
+endif ()
 set(MIG_ARCH "i386")
 set(MIG_USER_SOURCE_SUFFIX "32.c")
 set(MIG_USER_HEADER_SUFFIX "32.h")
@@ -61,6 +65,7 @@ mig(iokitmig.defs)
 set(MIG_NO_XTRACE 1)
 mig(iokitdarling.defs)
 unset(MIG_NO_XTRACE)
+unset(MIG_CHECK_NDR)
 
 unset(MIG_ARCH)
 unset(MIG_USER_SOURCE_SUFFIX)

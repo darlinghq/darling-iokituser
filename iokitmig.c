@@ -20,6 +20,10 @@
  * 
  * @APPLE_LICENSE_HEADER_END@
  */
+/* The MIG stubs included below convert the replies of the little-endian iokitd */
+#ifdef __ppc__
+#   define __NDR_convert__ 1
+#endif
 #if __LP64__
 #   define mig_external __private_extern__
 #   include "iokitmig64.c"

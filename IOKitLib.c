@@ -51,6 +51,9 @@
 #include <CoreFoundation/CFMachPort.h>
 
 #include <libkern/OSAtomic.h>
+#ifdef __ppc__
+#include <libkern/OSByteOrder.h>
+#endif
 #include <libkern/OSKextLibPrivate.h>
 
 #include <IOKit/IOBSD.h>
@@ -1183,6 +1186,34 @@ IOOpenFirmwarePathMatching(
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
+#ifdef __ppc__
+/* iokitd is little-endian and everything after the header and the port descriptors is 32-bit words */
+static void
+IONotificationMessageToHost(mach_msg_header_t *msg)
+{
+    uint32_t *	word = (uint32_t *) (msg + 1);
+    uint32_t *	end = (uint32_t *) msg + msg->msgh_size / sizeof(uint32_t);
+
+    if( MACH_MSGH_BITS_COMPLEX & msg->msgh_bits) {
+	mach_msg_body_t * body = (mach_msg_body_t *) word;
+
+	if( msg->msgh_size < sizeof(*msg) + sizeof(*body)
+	 || body->msgh_descriptor_count > (msg->msgh_size - sizeof(*msg) - sizeof(*body))
+					    / sizeof(mach_msg_port_descriptor_t))
+	    return;
+	word = (uint32_t *) ((mach_msg_port_descriptor_t *) (body + 1) + body->msgh_descriptor_count);
+    }
+
+    /* word[1] is the type: in host order these bits are clear, so a message is converted only once */
+    if( end - word < 2
+     || !(word[1] & ~(kIOKitNoticationTypeMask | ((uint32_t) kIOKitNoticationMsgSizeMask << kIOKitNoticationTypeSizeAdjShift))))
+	return;
+
+    for( ; word < end; word++)
+	*word = OSSwapInt32(*word);
+}
+#endif /* __ppc__ */
+
 kern_return_t
 OSGetNotificationFromMessage(
 	mach_msg_header_t	 *msg,
@@ -1197,6 +1228,10 @@ OSGetNotificationFromMessage(
 
     if( msg->msgh_id != kOSNotificationMessageID)
 	return( kIOReturnBadMessageID );
+
+#ifdef __ppc__
+    IONotificationMessageToHost(msg);
+#endif
 
     if( msg->msgh_size < (sizeof( mach_msg_header_t)
 			+ sizeof( NotificationHeader)))
@@ -1248,6 +1283,10 @@ IODispatchCalloutFromCFMessage(CFMachPortRef port __unused,
 
     if( msg->msgh_id != kOSNotificationMessageID)
 	return;
+
+#ifdef __ppc__
+    IONotificationMessageToHost(msg);
+#endif
 
     if( MACH_MSGH_BITS_COMPLEX & msg->msgh_bits) {
 
