@@ -425,6 +425,29 @@ int USBLibConnectionFD(USBLibConnection *connection)
 	return connection->fd;
 }
 
+bool USBLibConnectionGone(USBLibConnection *connection)
+{
+	return __atomic_load_n(&connection->gone, __ATOMIC_RELAXED);
+}
+
+void USBLibConnectionRetire(USBLibConnection *connection)
+{
+	pthread_mutex_lock(&connection->lock);
+	__atomic_store_n(&connection->gone, true, __ATOMIC_RELAXED);
+	for (Pending *p = connection->pending; p; p = p->next) {
+		if (!p->cancelled) {
+			p->cancelled = kIOReturnAborted;
+			HostUSBDiscard(connection->fd, p->async);
+		}
+	}
+	for (int n = 0; n < 256; n++) {
+		if (connection->claims[n])
+			HostUSBReleaseInterface(connection->fd, n);
+		connection->claims[n] = NULL;
+	}
+	pthread_mutex_unlock(&connection->lock);
+}
+
 static uint32_t stall_bit(uint8_t endpoint)
 {
 	return 1u << ((endpoint & 0x0f) + ((endpoint & 0x80) ? 16 : 0));
@@ -452,7 +475,9 @@ IOReturn USBLibClaim(USBLibConnection *connection, uint8_t interface, const void
 	if (result != kIOReturnSuccess)
 		return result;
 	pthread_mutex_lock(&connection->lock);
-	if (connection->claims[interface]) {
+	if (USBLibConnectionGone(connection)) {
+		result = kIOReturnNoDevice;
+	} else if (connection->claims[interface]) {
 		result = connection->claims[interface] == owner ? kIOReturnSuccess : kIOReturnExclusiveAccess;
 	} else {
 		int r = HostUSBClaimInterface(connection->fd, interface);
@@ -481,6 +506,9 @@ void USBLibUnclaim(USBLibConnection *connection, uint8_t interface, const void *
 
 IOReturn USBLibSetAlternate(USBLibConnection *connection, uint8_t interface, uint8_t alternate)
 {
+	/* usbfs would claim the interface again by itself */
+	if (USBLibConnectionGone(connection))
+		return kIOReturnNoDevice;
 	pthread_mutex_lock(&connection->lock);
 	int r = HostUSBSetInterface(connection->fd, interface, alternate);
 	if (r >= 0)
@@ -491,6 +519,8 @@ IOReturn USBLibSetAlternate(USBLibConnection *connection, uint8_t interface, uin
 
 IOReturn USBLibReset(USBLibConnection *connection)
 {
+	if (USBLibConnectionGone(connection))
+		return kIOReturnNoDevice;
 	IOReturn result = USBLibConnectionOpen(connection);
 	if (result != kIOReturnSuccess)
 		return result;

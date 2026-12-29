@@ -318,6 +318,8 @@ static IOReturn dev_SetConfiguration(void *self, UInt8 value)
 	USBLibDevice *d = from_device(self);
 	if (!d->connect)
 		return kIOReturnNotOpen;
+	if (USBLibConnectionGone(d->connection))
+		return kIOReturnNoDevice;
 
 	UInt8 current;
 	if (dev_GetConfiguration(self, &current) == kIOReturnSuccess && current == value)
@@ -481,9 +483,14 @@ static IOReturn dev_USBDeviceReEnumerate(void *self, UInt32 options)
 		return kIOReturnUnsupported;
 	if (!d->connect)
 		return kIOReturnNotOpen;
+	if (USBLibConnectionGone(d->connection))
+		return kIOReturnNoDevice;
 	int r = HostUSBReset(USBLibConnectionFD(d->connection));
 	if (r < 0 && r != -ENODEV)
 		return USBLibErrnoToIOReturn(-r);
+	/* The address can stay the same: the objects of the new attachment must not
+	 * share the claims and transfers of this one */
+	USBLibConnectionRetire(d->connection);
 	/* The device comes back as a new IOUSBHostDevice; this object is done with it */
 	IOConnectCallScalarMethod(d->connect, kUSBLibUserClientReEnumerate, NULL, 0, NULL, NULL);
 	return kIOReturnSuccess;

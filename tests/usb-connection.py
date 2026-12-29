@@ -32,7 +32,9 @@ submitted URBs and completes them when the test says so. Checks:
   - a reset keeps the claims and their alternate settings and clears stalls;
   - an event source may be closed from a callback it is running, and runs no
     callback after that;
-  - two lookups of one device share one connection; another device gets its own.
+  - two lookups of one device share one connection; another device gets its own;
+  - a retired connection aborts its transfers, drops its claims and answers
+    kIOReturnNoDevice.
 
 Usage: CC=cc python3 tests/usb-connection.py [source dir]
 The optional source dir defaults to this checkout's src/external.
@@ -656,6 +658,26 @@ int main(void)
 	CHECK(n_results == 2 && results[0] == kIOReturnAborted && results[1] == kIOReturnAborted,
 			"release -> %d %x %x", n_results, results[0], results[1]);
 	CHECK(n_submitted == 0 && n_completed == 0, "URBs left after release");
+
+	/* A retired connection aborts what is pending, gives up its claims and
+	 * does nothing more; the same address gets a new one */
+	c = USBLibConnectionGet(2, 4);
+	CHECK(USBLibClaim(c, 3, OWNER_A) == kIOReturnSuccess, "claim before retiring");
+	n_results = 0;
+	USBLibTransferAsync(c, 0x81, false, data, 64, 0, OWNER_A, events, callback, NULL);
+	USBLibConnectionRetire(c);
+	wait_results(source, 1, 2000);
+	CHECK(n_results == 1 && results[0] == kIOReturnAborted, "retire -> %d %x", n_results, results[0]);
+	CHECK(!claimed[3], "claim kept by a retired connection");
+	CHECK(USBLibClaim(c, 3, OWNER_A) == kIOReturnNoDevice, "claim on a retired connection");
+	CHECK(USBLibSetAlternate(c, 3, 1) == kIOReturnNoDevice, "alternate on a retired connection");
+	CHECK(USBLibReset(c) == kIOReturnNoDevice, "reset of a retired connection");
+	CHECK(USBLibTransferAsync(c, 0x81, false, data, 64, 0, OWNER_A, events, callback, NULL) == kIOReturnNoDevice,
+			"submit on a retired connection");
+	other = USBLibConnectionGet(2, 4);
+	CHECK(other != c, "a retired connection is looked up again");
+	USBLibConnectionRelease(other);
+	USBLibConnectionRelease(c);
 
 	USBLibEventSourceRelease(events);
 	printf(failures ? "FAIL\n" : "PASS\n");

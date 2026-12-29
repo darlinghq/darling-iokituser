@@ -543,6 +543,9 @@ static IOReturn clear_stall(USBLibInterface *i, UInt8 pipe, bool bothEnds)
 	const HostUSBEndpoint *endpoint = pipe_endpoint(i, pipe);
 	if (!endpoint)
 		return kIOUSBUnknownPipeErr;
+	/* usbfs would claim the interface again by itself */
+	if (USBLibConnectionGone(i->connection))
+		return kIOReturnNoDevice;
 	uint8_t address = endpoint->bEndpointAddress;
 	USBLibAbort(i->connection, i, address, kIOUSBTransactionReturned);
 	int fd = USBLibConnectionFD(i->connection);

@@ -77,6 +77,15 @@ IOReturn USBLibSetAlternate(USBLibConnection *connection, uint8_t interface, uin
 IOReturn USBLibReset(USBLibConnection *connection);
 
 /*
+ * Ends the use of the connection, for a device that is re-enumerating: what is
+ * pending is aborted, the claims are given up, and whoever still has it gets
+ * kIOReturnNoDevice. A lookup of the same address makes a new connection.
+ */
+void USBLibConnectionRetire(USBLibConnection *connection);
+/* Whether it was retired, or a transfer found the device gone */
+bool USBLibConnectionGone(USBLibConnection *connection);
+
+/*
  * Synchronous requests. timeout is in milliseconds, 0 for none. On failure
  * *done is left alone. owner is the object that made the request, for
  * USBLibAbort. interface is the interface a control request is for, itself or
