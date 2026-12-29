@@ -567,6 +567,13 @@ static IOReturn dev_AcknowledgeNotification(void *self, UInt64 token)
 	return kIOReturnUnsupported;
 }
 
+/* Notifications through a port are not available */
+static IONotificationPortRef dev_GetDeviceAsyncNotificationPort(void *self)
+{
+	(void) self;
+	return NULL;
+}
+
 static IOCFPlugInInterface plugin_vtable = {
 	.QueryInterface = plugin_QueryInterface,
 	.AddRef = plugin_AddRef,
@@ -628,6 +635,7 @@ static IOUSBDeviceInterface942 device_vtable = {
 	.RegisterForNotification = dev_RegisterForNotification,
 	.UnregisterNotification = dev_UnregisterNotification,
 	.AcknowledgeNotification = dev_AcknowledgeNotification,
+	.GetDeviceAsyncNotificationPort = dev_GetDeviceAsyncNotificationPort,
 };
 
 void *USBLibDeviceCreate(void)

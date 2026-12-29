@@ -990,6 +990,13 @@ static IOReturn if_RegisterDriver(void *self)
 	return kIOReturnSuccess;
 }
 
+/* Notifications through a port are not available */
+static IONotificationPortRef if_GetInterfaceAsyncNotificationPort(void *self)
+{
+	(void) self;
+	return NULL;
+}
+
 static IOCFPlugInInterface plugin_vtable = {
 	.QueryInterface = plugin_QueryInterface,
 	.AddRef = plugin_AddRef,
@@ -1077,6 +1084,7 @@ static IOUSBInterfaceInterface942 interface_vtable = {
 	.RegisterDriver = if_RegisterDriver,
 	.SetDeviceIdlePolicy = if_SetDeviceIdlePolicy,
 	.SetPipeIdlePolicy = if_SetPipeIdlePolicy,
+	.GetInterfaceAsyncNotificationPort = if_GetInterfaceAsyncNotificationPort,
 };
 
 void *USBLibInterfaceCreate(void)
