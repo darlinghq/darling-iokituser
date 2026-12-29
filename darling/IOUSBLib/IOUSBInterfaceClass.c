@@ -374,6 +374,8 @@ static IOReturn control(USBLibInterface *i, UInt8 pipe, IOUSBDevRequest *request
 {
 	if (pipe != 0)
 		return kIOUSBUnknownPipeErr;
+	if (request->wLength && !request->pData)
+		return kIOReturnBadArgument;
 	uint32_t done = 0;
 	IOReturn result = USBLibControl(i->connection, request, request_interface(i, request), timeout, i, &done);
 	request->wLenDone = done;
@@ -406,6 +408,8 @@ static IOReturn control_async(USBLibInterface *i, UInt8 pipe, IOUSBDevRequest *r
 {
 	if (pipe != 0)
 		return kIOUSBUnknownPipeErr;
+	if (request->wLength && !request->pData)
+		return kIOReturnBadArgument;
 	return USBLibControlAsync(i->connection, request, request_interface(i, request), timeout, i, i->events,
 			callback, refcon);
 }
@@ -811,6 +815,11 @@ static IOUSBDescriptorHeader *if_FindNextAltInterface(void *self, const void *cu
 				&& (request->bAlternateSetting == kIOUSBFindInterfaceDontCare
 					|| request->bAlternateSetting == s->bAlternateSetting)) {
 			result = s->descriptor;
+			/* IOUSBLib.h: the request is updated with what was found */
+			request->bInterfaceClass = s->bInterfaceClass;
+			request->bInterfaceSubClass = s->bInterfaceSubClass;
+			request->bInterfaceProtocol = s->bInterfaceProtocol;
+			request->bAlternateSetting = s->bAlternateSetting;
 			break;
 		}
 	}

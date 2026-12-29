@@ -357,6 +357,8 @@ static int request_interface(USBLibDevice *d, const IOUSBDevRequest *request)
 
 static IOReturn device_request(USBLibDevice *d, IOUSBDevRequest *request, uint32_t timeout)
 {
+	if (request->wLength && !request->pData)
+		return kIOReturnBadArgument;
 	uint32_t done = 0;
 	IOReturn result = USBLibControl(d->connection, request, request_interface(d, request), timeout, d, &done);
 	request->wLenDone = done;
@@ -397,6 +399,8 @@ static IOReturn dev_DeviceRequestTO(void *self, IOUSBDevRequestTO *request)
 static IOReturn dev_DeviceRequestAsync(void *self, IOUSBDevRequest *request, IOAsyncCallback1 callback, void *refcon)
 {
 	USBLibDevice *d = from_device(self);
+	if (request->wLength && !request->pData)
+		return kIOReturnBadArgument;
 	return USBLibControlAsync(d->connection, request, request_interface(d, request), kUSBDefaultControlNoDataTimeoutMS,
 			d, d->events, callback, refcon);
 }
@@ -406,6 +410,8 @@ static IOReturn dev_DeviceRequestAsyncTO(void *self, IOUSBDevRequestTO *request,
 	USBLibDevice *d = from_device(self);
 	IOUSBDevRequest plain;
 	copy_request(&plain, request);
+	if (plain.wLength && !plain.pData)
+		return kIOReturnBadArgument;
 	return USBLibControlAsync(d->connection, &plain, request_interface(d, &plain), request_timeout(request), d,
 			d->events, callback, refcon);
 }
