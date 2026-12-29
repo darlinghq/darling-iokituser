@@ -157,7 +157,9 @@ static IOReturn plugin_Start(void *self, CFDictionaryRef table, io_service_t ser
 
 	/* The bus number is the top byte of the location (iokitd's HostUSBLocationID) */
 	int busnum = (int) (location >> 24);
-	if (HostUSBReadNode(busnum, (int) address, &d->host) < 0)
+	/* From sysfs: making the plug-in, as programs do to list devices, must not
+	 * wake a suspended one */
+	if (HostUSBReadAddress(busnum, (int) address, &d->host) < 0)
 		return errno == ENOENT ? kIOReturnNoDevice : USBLibErrnoToIOReturn(errno);
 
 	d->connection = USBLibConnectionGet(busnum, (int) address);

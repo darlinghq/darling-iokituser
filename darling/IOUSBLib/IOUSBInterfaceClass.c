@@ -214,8 +214,8 @@ static IOReturn plugin_Start(void *self, CFDictionaryRef table, io_service_t ser
 	USBLibReadNumber(device, CFSTR(kUSBDevicePropertySpeed), &speed);
 
 	int busnum = (int) (location >> 24);
-	if (HostUSBReadNode(busnum, (int) address, &i->host) < 0) {
-		IOReturn result = USBLibErrnoToIOReturn(errno);
+	if (HostUSBReadAddress(busnum, (int) address, &i->host) < 0) {
+		IOReturn result = errno == ENOENT ? kIOReturnNoDevice : USBLibErrnoToIOReturn(errno);
 		IOObjectRelease(device);
 		return result;
 	}
