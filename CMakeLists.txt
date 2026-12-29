@@ -273,6 +273,14 @@ install(FILES darling/IOHIDLib/Info.plist DESTINATION ${IOHIDLIB_PLUGIN_DIR})
 # property iokitd gives those services. It talks to the host device through
 # usbfs with iokitd's HostUSB.c, in the client's own process.
 set(IOKITD_SRC_DIR ${CMAKE_SOURCE_DIR}/src/external/iokitd/src)
+set(IOKITD_HOSTUSB_H "")
+if (EXISTS ${IOKITD_SRC_DIR}/HostUSB.h)
+	file(STRINGS ${IOKITD_SRC_DIR}/HostUSB.h IOKITD_HOSTUSB_H REGEX "HostUSBReadAddress")
+endif ()
+if (NOT IOKITD_HOSTUSB_H)
+	message(FATAL_ERROR "IOUSBLib compiles HostUSB.c of darling-iokitd, and the one in ${IOKITD_SRC_DIR} "
+		"is missing or too old. Update the src/external/iokitd submodule.")
+endif ()
 add_darling_bundle(IOUSBLib ""
 	darling/IOUSBLib/IOUSBLibFactory.c
 	darling/IOUSBLib/IOUSBLibConnection.c
