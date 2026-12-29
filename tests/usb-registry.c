@@ -88,6 +88,14 @@ static void checkInterfaces(IOUSBDeviceInterface942** device, uint16_t vendor)
 				(*interface)->GetDeviceVendor(interface, &v);
 				CHECK(n == number, "interface number %u, property %u", n, number);
 				CHECK(v == vendor, "interface vendor %04x, device %04x", v, vendor);
+				CHECK((*interface)->GetInterfaceAsyncNotificationPort(interface) == NULL, "interface notification port");
+				IOUSBFindInterfaceRequest any = {
+					kIOUSBFindInterfaceDontCare, kIOUSBFindInterfaceDontCare,
+					kIOUSBFindInterfaceDontCare, kIOUSBFindInterfaceDontCare,
+				};
+				IOUSBDescriptorHeader* first = (*interface)->FindNextAltInterface(interface, NULL, &any);
+				CHECK(first && any.bInterfaceClass == ((IOUSBInterfaceDescriptor*) first)->bInterfaceClass
+						&& any.bAlternateSetting == 0, "FindNextAltInterface leaves the request");
 				(*interface)->Release(interface);
 			}
 			IODestroyPlugInInterface(plugIn);
@@ -135,6 +143,7 @@ static void checkDevice(io_service_t service)
 		(*device)->GetLocationID(device, &l);
 		CHECK(v == vendor && p == product, "ids %04x:%04x, properties %04x:%04x", v, p, vendor, product);
 		CHECK(l == location, "location %08x, property %08x", l, location);
+		CHECK((*device)->GetDeviceAsyncNotificationPort(device) == NULL, "device notification port");
 
 		IOUSBConfigurationDescriptorPtr configuration = NULL;
 		r = (*device)->GetConfigurationDescriptorPtr(device, 0, &configuration);
