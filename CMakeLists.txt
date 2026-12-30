@@ -273,6 +273,41 @@ set(IOHIDLIB_PLUGIN_DIR libexec/darling/System/Library/Extensions/IOHIDFamily.ke
 install(TARGETS IOHIDLib DESTINATION ${IOHIDLIB_PLUGIN_DIR}/MacOS)
 install(FILES darling/IOHIDLib/Info.plist DESTINATION ${IOHIDLIB_PLUGIN_DIR})
 
+# IOUSBLib: the user-space half of IOUSBHostDevice and IOUSBHostInterface.
+# IOCreatePlugInInterfaceForService() loads it through the IOCFPlugInTypes
+# property iokitd gives those services. It talks to the host device through
+# usbfs with iokitd's HostUSB.c, in the client's own process.
+set(IOKITD_SRC_DIR ${CMAKE_SOURCE_DIR}/src/external/iokitd/src)
+set(IOKITD_HOSTUSB_H "")
+if (EXISTS ${IOKITD_SRC_DIR}/HostUSB.h)
+	file(STRINGS ${IOKITD_SRC_DIR}/HostUSB.h IOKITD_HOSTUSB_H REGEX "HostUSBReadAddress")
+endif ()
+if (NOT IOKITD_HOSTUSB_H)
+	message(FATAL_ERROR "IOUSBLib compiles HostUSB.c of darling-iokitd, and the one in ${IOKITD_SRC_DIR} "
+		"is missing or too old. Update the src/external/iokitd submodule.")
+endif ()
+add_darling_bundle(IOUSBLib ""
+	darling/IOUSBLib/IOUSBLibFactory.c
+	darling/IOUSBLib/IOUSBLibConnection.c
+	darling/IOUSBLib/IOUSBDeviceClass.c
+	darling/IOUSBLib/IOUSBInterfaceClass.c
+	${IOKITD_SRC_DIR}/HostUSB.c
+)
+target_include_directories(IOUSBLib PRIVATE
+	${CMAKE_CURRENT_SOURCE_DIR}/darling/IOUSBLib
+	${IOKITD_SRC_DIR}
+)
+target_link_libraries(IOUSBLib IOKit CoreFoundation system)
+set_target_properties(IOUSBLib PROPERTIES
+	OUTPUT_NAME "IOUSBLib"
+	PREFIX ""
+	SUFFIX ""
+)
+
+set(IOUSBLIB_PLUGIN_DIR libexec/darling/System/Library/Extensions/IOUSBHostFamily.kext/Contents/PlugIns/IOUSBLib.bundle/Contents)
+install(TARGETS IOUSBLib DESTINATION ${IOUSBLIB_PLUGIN_DIR}/MacOS)
+install(FILES darling/IOUSBLib/Info.plist DESTINATION ${IOUSBLIB_PLUGIN_DIR})
+
 # The ppc slice (opt-in, see cmake/darling_ppc.cmake): the core of the framework as Mac OS X 10.4 and 10.5 had it, the
 # I/O Registry, services and user clients (IOKitLib), the CF serialization, CFPlugIn loading, data queues, the graphics
 # and display functions, and the system power calls (IOPMLib; IOSystemConfiguration.c loads SystemConfiguration at run

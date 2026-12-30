@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>English</string>
+	<key>CFBundleExecutable</key>
+	<string>IOUSBLib</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.apple.iokit.IOUSBLib</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>IOKit USB User Client Plugin</string>
+	<key>CFBundlePackageType</key>
+	<string>BNDL</string>
+	<key>CFBundleVersion</key>
+	<string>1.0</string>
+	<key>CFPlugInDynamicRegistration</key>
+	<string>NO</string>
+	<key>CFPlugInFactories</key>
+	<dict>
+		<key>4BB98EA4-A634-41CA-BFA5-689C74071712</key>
+		<string>IOUSBLibFactory</string>
+	</dict>
+	<key>CFPlugInTypes</key>
+	<dict>
+		<key>9DC7B780-9EC0-11D4-A54F-000A27052861</key>
+		<array>
+			<string>4BB98EA4-A634-41CA-BFA5-689C74071712</string>
+		</array>
+		<key>2D9786C6-9EF3-11D4-AD51-000A27052861</key>
+		<array>
+			<string>4BB98EA4-A634-41CA-BFA5-689C74071712</string>
+		</array>
+	</dict>
+</dict>
+</plist>
