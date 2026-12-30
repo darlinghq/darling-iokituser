@@ -14,7 +14,7 @@
 //   - CreateDeviceAsyncEventSource returns a run loop source, and asking again returns the same one;
 // Opening a device needs write access to its usbfs node, which this test does not assume, so it only
 // reads and changes nothing on any device. With no USB device on the host it prints SKIP.
-// Prints PASS or the first FAIL; exit status 0 on PASS or SKIP.
+// Prints PASS or the first FAIL; exit status 0 on PASS, 77 on SKIP.
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
 #include <IOKit/IOCFPlugIn.h>
@@ -174,7 +174,7 @@ int main(void)
 	if (count <= 0)
 	{
 		printf(failures ? "FAIL\n" : "SKIP: no USB devices on this host\n");
-		return failures != 0;
+		return failures ? 1 : 77;
 	}
 
 	CHECK(countMatching("IOUSBDevice") > 0, "no IOUSBDevice");
